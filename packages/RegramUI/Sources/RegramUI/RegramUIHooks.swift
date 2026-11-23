@@ -15,6 +15,7 @@ public struct RegramUIHooks {
     public var openNativeSettings: (any AccountContextProtocol, String) -> Void = { _, _ in }
     public var restartApplication: () -> Void = {}
     public var makeUpdateController: () -> InputDataController? = { nil }
+    public var makePlayerSettingsController: () -> InputDataController? = { nil }
 
     public init() {}
     public static var shared = RegramUIHooks()

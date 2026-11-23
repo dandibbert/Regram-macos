@@ -115,6 +115,7 @@ public struct SettingsNavigationHooks {
     public var makeBusinessLocationController: (any AccountContextProtocol) -> ViewController = { _ in ViewController() }
     public var makeBusinessChatbotController: (any AccountContextProtocol) -> ViewController = { _ in ViewController() }
     public var makePasscodeSettingsController: (any AccountContextProtocol) -> ViewController = { _ in ViewController() }
+    public var makePlayerSettingsController: () -> ViewController = { ViewController() }
     public var makeInstalledStickerPacksController: (any AccountContextProtocol, SettingsStickersTag?) -> ViewController = { _, _ in ViewController() }
     public var makeFeaturedStickerPacksController: (any AccountContextProtocol) -> ViewController = { _ in ViewController() }
     public var makeArchivedStickerPacksController: (any AccountContextProtocol) -> ViewController = { _ in ViewController() }

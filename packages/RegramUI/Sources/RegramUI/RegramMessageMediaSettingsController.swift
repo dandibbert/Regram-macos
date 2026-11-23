@@ -53,6 +53,9 @@ private final class RegramMessageMediaArguments {
 }
 
 private func regramParityText(_ key: String) -> String {
+    if key == "enhancedPlayerSettings" {
+        return (Locale.preferredLanguages.first ?? "en").hasPrefix("zh") ? "增强播放器设置" : "Enhanced Player Settings"
+    }
     if key.hasPrefix("setting.") || ["Media.ClipboardOriginalImages", "Media.ClipboardOriginalImages.Notice", "Bookmarks.Title"].contains(key) { return regramString(key) }
     let text = regramString("ios." + key)
     let argument: String
@@ -123,6 +126,7 @@ private func regramParityRows(_ page: String) -> [RegramParityRow] {
     ]
     case "media": return [
         .header("Settings.Section.Playback"),
+        .action("enhancedPlayerSettings", "enhancedPlayerSettings"),
         .picker("defaultVideoQuality", "Settings.DefaultVideoQuality"),
         .toggle("showMediaMetadata", "MediaMetadata.Setting", inverted: false),
         .notice("MediaMetadata.Setting.Notice")
@@ -328,6 +332,7 @@ private func regramMessageMediaController(context: any AccountContextProtocol, c
         case "contextMenuOrder": controller = RegramContextMenuController(context: context)
         case "inlineBotRules": controller = RegramInlineRulesController(context: context)
         case "linkPreviewSettings": controller = RegramLinkPreviewSettingsController(context: context)
+        case "enhancedPlayerSettings": controller = RegramUIHooks.shared.makePlayerSettingsController()
         default: controller = nil
         }
         if let controller { context.bindings.rootNavigation().push(controller) }

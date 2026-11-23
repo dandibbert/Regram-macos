@@ -1,6 +1,7 @@
 import Cocoa
 import ChatHistoryModel
 import ColorPalette
+import GalleryUI
 import MessageUtils
 import Postbox
 import QrStudioUI
@@ -501,6 +502,9 @@ private func makeSettingsNavigationHooks() -> SettingsNavigationHooks {
     }
     hooks.makePasscodeSettingsController = { context in
         return PasscodeSettingsViewController(context as! AccountContext)
+    }
+    hooks.makePlayerSettingsController = {
+        return PlayerSettingsController()
     }
     hooks.makeInstalledStickerPacksController = { context, tag in
         let focus: InstalledStickerPacksEntryTag?

@@ -29,6 +29,7 @@ import TelegramMediaResources
 import InputDataUI
 import RegramCore
 import RegramSignals
+import EnhancedMediaPlayer
 
 
 private func makePlayer(engine: TelegramEngine, reference: FileMediaReference, fetchAutomatically: Bool = false, isProtected: Bool = false) -> (UniversalVideoContentView & NSView) {
@@ -52,6 +53,13 @@ public enum SVideoStyle {
 
 
 public class SVideoController: GenericViewController<SVideoView>, PictureInPictureControl {
+    private(set) var enhancedInput: PlayerInputController?
+    private(set) var enhancedPresentation: PlayerPresentation = .gallery
+    var enhancedInitialPresentation: PlayerPresentation = .mini
+    var enhancedResumeOnGallery: Bool?
+    private var enhancedRawStatus: MediaPlayerStatus?
+    private var enhancedCurrentRate: Double = 1
+    private var enhancedSettingsObserver: NSObjectProtocol?
     
     
    
@@ -182,9 +190,9 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
         view.hideFrameStepOverlay()
     }
     
-    public func setBaseRate(_ baseRate: Double) {        
-        mediaPlayer.setBaseRate(baseRate)
-        FastSettings.setPlayingVideoRate(baseRate)
+    public func setBaseRate(_ baseRate: Double) {
+        enhancedInput?.endTemporarySpeed()
+        playerSetRate(baseRate, persist: true)
     }
     
     public func playOrPause() {
@@ -227,7 +235,7 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
     
     private func updateIdleTimer() {
         NSCursor.unhide()
-        hideOnIdleDisposable.set((Signal<NoValue, NoError>.complete() |> delay(1.0, queue: Queue.mainQueue())).start(completed: { [weak self] in
+        hideOnIdleDisposable.set((Signal<NoValue, NoError>.complete() |> delay(PlayerSettingsStore.shared.preferences.controlsHideDelay, queue: Queue.mainQueue())).start(completed: { [weak self] in
             guard let `self` = self else {return}
             let hide = !self.genericView.isInMenu && !self.genericView.insideControls && !contextMenuOnScreen()
             self.hideControls.set(hide)
@@ -334,8 +342,7 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
                 }
             }
             self.updateIdleTimer()
-            self.genericView.subviews.last?.mouseUp(with: event)
-            return .rejected
+            return self.genericView.enhancedFinishControlDrag(with: event) ? .invoked : .rejected
         }, with: self, for: .leftMouseUp, priority: .modal)
         
         #if DEBUG
@@ -376,26 +383,29 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
     
     public override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        enhancedInput?.activate()
         mediaControlsActive = !isControlsLimited
         activateMediaControls()
 
         if let window = window {
             setHandlersOn(window: window)
         }
-        
+        playerShowControls(true)
+        updateIdleTimer()
     }
     
     public override func viewDidDisappear(_ animated: Bool) {
         if !pictureInPicture {
             deactivateMediaControls()
         }
-        super.viewWillDisappear(animated)
         super.viewDidDisappear(animated)
+        if enhancedPresentation == .gallery {
+            enhancedInput?.deactivate()
+        }
         hideOnIdleDisposable.set(nil)
         _ = screenSleep.enableScreenSleep()
         NSCursor.unhide()
         window?.removeAllHandlers(for: self)
-        
     }
     
     public var isPictureInPicture: Bool {
@@ -416,7 +426,7 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
     public func unhideControlsIfNeeded(_ forceUnhideControls: Bool = true) -> Bool {
         forceHiddenControls = !forceUnhideControls
         if controlsIsHidden {
-            hideControls.set(forceUnhideControls)
+            hideControls.set(false)
             return true
         }
         return false
@@ -491,6 +501,21 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
     
     public override func viewDidLoad() {
         super.viewDidLoad()
+        enhancedInput = PlayerInputController(target: self)
+        enhancedCurrentRate = PlayerSettingsStore.shared.preferences.rememberSpeed ? FastSettings.playingVideoRate : 1
+        mediaPlayer.setBaseRate(enhancedCurrentRate)
+        genericView.enhancedAction = { [weak self] action in self?.enhancedInput?.perform(action) }
+        genericView.enhancedIsFloating = { [weak self] in (self?.enhancedPresentation ?? .gallery) != .gallery }
+        genericView.enhancedIsPinned = { enhancedFloatingIsPinned }
+        genericView.enhancedMenuOpened = { [weak self] in self?.enhancedInput?.endTemporarySpeed() }
+        genericView.enhancedRefreshSeekButtons()
+        enhancedSettingsObserver = NotificationCenter.default.addObserver(
+            forName: PlayerSettingsStore.didChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.genericView.enhancedRefreshSeekButtons()
+        }
         
         let account = self.account
         
@@ -547,6 +572,22 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
         }
         
         let duration = Double(reference.media.duration ?? 0)
+        if genericView.status == nil {
+            let initial = MediaPlayerStatus(
+                generationTimestamp: 0,
+                duration: duration,
+                dimensions: reference.media.dimensions?.size ?? .zero,
+                timestamp: 0,
+                baseRate: enhancedCurrentRate,
+                volume: FastSettings.volumeRate,
+                seekId: 0,
+                status: .buffering(initial: true, whilePlaying: false)
+            )
+            _ = statusValue.swap(initial)
+            genericView.status = initial
+        }
+        genericView.enhancedRefreshSeekButtons()
+        genericView.updateLayout(size: genericView.bounds.size, transition: .immediate)
         
         statusDisposable.set((mediaPlayer.status |> deliverOnMainQueue).start(next: { [weak self] status in
             let status = status.withUpdatedDuration(status.duration != 0 ? status.duration : duration)
@@ -564,7 +605,20 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
             }
             _ = statusValue.swap(status)
            
-            self?.genericView.status = status
+            self?.enhancedRawStatus = status
+            let buffering: Bool
+            if case .buffering = status.status { buffering = true } else { buffering = false }
+            self?.enhancedInput?.observe(position: status.timestamp, generation: status.seekId, buffering: buffering)
+            if let target = self?.enhancedInput?.pendingSeekPosition {
+                self?.playerPreviewSeek(to: target)
+            } else {
+                self?.genericView.status = status
+            }
+            switch status.status {
+            case .playing: self?.isPaused = false
+            case .paused: self?.isPaused = true
+            case let .buffering(_, whilePlaying): self?.isPaused = !whilePlaying
+            }
             if self?.mediaControlsActive == true {
                 self?.mediaControls.setupNowPlaying(videoTitle: strings().chatListVideo, status: status)
             }
@@ -597,7 +651,14 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
         genericView.interactions = SVideoInteractions(playOrPause: { [weak self] in
             self?.playOrPause()
         }, rewind: { [weak self] timestamp in
-            self?.mediaPlayer.seek(timestamp)
+            guard let self = self else { return }
+            self.frameStepTimestamp = nil
+            self.genericView.hideFrameStepOverlay()
+            if PlayerSettingsStore.shared.preferences.enabled {
+                self.enhancedInput?.seek(to: timestamp)
+            } else {
+                self.mediaPlayer.seek(timestamp)
+            }
         }, scrobbling: { [weak self] timecode in
             guard let `self` = self else { return }
 
@@ -680,18 +741,25 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
     }
     
     public func togglePictureInPicture() {
+        guard !isControlsLimited else { return }
+        if enhancedPresentation != .gallery {
+            enhancedChangeFloatingPresentation(enhancedPresentation == .mini ? .detached : .mini)
+            return
+        }
         if let function = togglePictureInPictureImpl {
             if fullScreenRestoreState != nil {
                 toggleFullScreen()
             }
-            self.pictureInPicture = !pictureInPicture
+            self.pictureInPicture = true
+            self.style = .pictureInPicture
+            self.enhancedPresentation = enhancedInitialPresentation
             window?.removeAllHandlers(for: self)
             function(pictureInPicture, self)
             if let window = view.window?.contentView?.window as? Window {
                 setHandlersOn(window: window)
             }
             
-            genericView.set(isInPictureInPicture: pictureInPicture)
+            genericView.set(isInPictureInPicture: enhancedPresentation == .mini)
         }
     }
     
@@ -702,11 +770,19 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
     
     public func rewindBackward() {
         self.frameStepTimestamp = nil
-        genericView.rewindBackward()
+        if PlayerSettingsStore.shared.preferences.enabled {
+            enhancedInput?.perform(.seekBackward)
+        } else {
+            genericView.rewindBackward()
+        }
     }
     public func rewindForward() {
         self.frameStepTimestamp = nil
-        genericView.rewindForward()
+        if PlayerSettingsStore.shared.preferences.enabled {
+            enhancedInput?.perform(.seekForward)
+        } else {
+            genericView.rewindForward()
+        }
     }
 
     public func stepFrameBackward() {
@@ -753,11 +829,21 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
     }
     
     public var isFullscreen: Bool {
-        return self.fullScreenRestoreState != nil
+        return self.fullScreenRestoreState != nil || (enhancedPresentation != .gallery && enhancedFloatingIsFullscreen)
     }
     
     public func toggleFullScreen() {
-        if let screen = NSScreen.main {
+        if enhancedPresentation != .gallery {
+            enhancedToggleFloatingFullscreen()
+            return
+        }
+        if PlayerSettingsStore.shared.preferences.enabled, fullScreenRestoreState == nil, togglePictureInPictureImpl != nil {
+            enhancedInitialPresentation = .detached
+            togglePictureInPicture()
+            enhancedToggleFloatingFullscreen()
+            return
+        }
+        if let screen = view.window?.screen ?? NSScreen.main {
             if let window = fullScreenWindow, let state = fullScreenRestoreState {
                 
                 var topInset: CGFloat = 0
@@ -814,6 +900,8 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
     }
     
     deinit {
+        enhancedInput?.deactivate()
+        if let observer = enhancedSettingsObserver { NotificationCenter.default.removeObserver(observer) }
         statusDisposable.dispose()
         bufferingDisposable.dispose()
         hideOnIdleDisposable.dispose()
@@ -831,4 +919,131 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
         _ = screenSleep.enableScreenSleep()
     }
     
+}
+
+extension SVideoController: PlayerCommandTarget {
+    public var playerView: NSView { genericView }
+    public var playerPresentation: PlayerPresentation { enhancedPresentation }
+    public var playerInputAllowed: Bool {
+        return !isControlsLimited && genericView.enhancedPlaybackControlsAllowed
+    }
+    public var playerKeyboardAllowed: Bool {
+        return playerInputAllowed && !genericView.isInMenu && !contextMenuOnScreen()
+            && !((view.window as? Window).map { hasModals($0) } ?? false)
+    }
+    public var playerSnapshot: PlayerSnapshot {
+        let status = enhancedRawStatus ?? genericView.status
+        var position = status?.timestamp ?? 0
+        if let status = status, case .playing = status.status, status.generationTimestamp > 0 {
+            position += max(0, CACurrentMediaTime() - status.generationTimestamp) * status.baseRate
+            position = min(position, status.duration)
+        }
+        return PlayerSnapshot(
+            position: position,
+            duration: status?.duration ?? Double(reference.media.duration ?? 0),
+            volume: Double(genericView.status?.volume ?? FastSettings.volumeRate),
+            rate: enhancedCurrentRate,
+            playing: !isPaused,
+            seekGeneration: status?.seekId ?? 0
+        )
+    }
+    public func playerPreviewSeek(to timestamp: Double) {
+        guard let status = enhancedRawStatus ?? genericView.status else { return }
+        genericView.status = MediaPlayerStatus(
+            generationTimestamp: 0,
+            duration: status.duration,
+            dimensions: status.dimensions,
+            timestamp: timestamp,
+            baseRate: enhancedCurrentRate,
+            volume: status.volume,
+            seekId: status.seekId,
+            status: status.status
+        )
+    }
+    public func playerSeek(to timestamp: Double) {
+        guard playerInputAllowed, timestamp.isFinite else { return }
+        frameStepTimestamp = nil
+        genericView.hideFrameStepOverlay()
+        mediaPlayer.seek(max(0, min(timestamp, playerSnapshot.duration)))
+    }
+    public func playerSetVolume(_ volume: Double) {
+        guard volume.isFinite else { return }
+        let value = Float(max(0, min(1, volume)))
+        mediaPlayer.setVolume(value)
+        FastSettings.setVolumeRate(value)
+        genericView.status = genericView.status?.withUpdatedVolume(value)
+    }
+    public func playerSetRate(_ rate: Double, persist: Bool) {
+        guard rate.isFinite else { return }
+        enhancedCurrentRate = max(0.25, min(2.5, rate))
+        mediaPlayer.setBaseRate(enhancedCurrentRate)
+        if persist && PlayerSettingsStore.shared.preferences.rememberSpeed {
+            FastSettings.setPlayingVideoRate(enhancedCurrentRate)
+        }
+    }
+    public func playerCanHandleMouse(at point: NSPoint) -> Bool {
+        return genericView.enhancedCanHandleMouse(at: point)
+    }
+    public func playerShowControls(_ show: Bool) {
+        if !show && (genericView.insideControls || genericView.isInMenu) { return }
+        forceHiddenControls = false
+        hideControls.set(!show)
+    }
+    func enhancedSetPresentation(_ presentation: PlayerPresentation) {
+        enhancedInput?.activate()
+        enhancedPresentation = presentation
+        pictureInPicture = presentation != .gallery
+        style = pictureInPicture ? .pictureInPicture : .regular
+        genericView.setMode(presentation == .mini ? .pip : .normal, animated: false)
+        genericView.set(isInPictureInPicture: presentation == .mini)
+        genericView.set(isInFullScreen: false)
+        mediaPlayer.setVideoLayerGravity(.resizeAspect)
+        if let window = view.window as? Window { setHandlersOn(window: window) }
+        if presentation == .gallery { enhancedInitialPresentation = .mini }
+    }
+    public func playerPerform(_ action: PlayerAction) {
+        switch action {
+        case .playPause:
+            if enhancedPresentation != .gallery { enhancedFloatingUserInteracted() }
+            playOrPause()
+        case .fullscreen:
+            toggleFullScreen()
+        case .pictureInPicture:
+            enhancedInitialPresentation = .mini
+            togglePictureInPicture()
+        case .detach:
+            if enhancedPresentation == .detached {
+                exitPictureInPicture()
+            } else if enhancedPresentation == .mini {
+                enhancedChangeFloatingPresentation(.detached)
+            } else {
+                enhancedInitialPresentation = .detached
+                togglePictureInPicture()
+            }
+        case .pin:
+            if enhancedPresentation == .gallery {
+                enhancedInitialPresentation = .detached
+                togglePictureInPicture()
+            }
+            enhancedToggleFloatingPin()
+        case .previous, .next:
+            if enhancedPresentation == .gallery {
+                getGalleryViewer()?.enhancedNavigate(forward: action == .next)
+            } else {
+                enhancedInput?.show(playerText("请先返回媒体浏览器", "Return to the gallery to browse media"))
+            }
+        case .escape:
+            if isFullscreen {
+                toggleFullScreen()
+            } else if enhancedPresentation != .gallery {
+                exitPictureInPicture()
+            } else {
+                closeGalleryViewer(true)
+            }
+        case .settings:
+            showPlayerSettings(for: (view.window as? Window) ?? context.window)
+        default:
+            break
+        }
+    }
 }

@@ -27,6 +27,7 @@ import InAppSettings
 import FoundationUtils
 import ObjcUtils
 import FetchManager
+import EnhancedMediaPlayer
 
 public class MGalleryVideoItem: MGalleryItem {
     private var appliedRegramQuality = false
@@ -66,6 +67,7 @@ public class MGalleryVideoItem: MGalleryItem {
 
     public var startTime: TimeInterval = 0
     private var playAfter:Bool = false
+    private var didApplyInitialPresentation = false
     private let controller: SVideoController
     public var playerState: Signal<AVPlayerState, NoError> {
         return controller.status |> map { value in
@@ -110,8 +112,9 @@ public class MGalleryVideoItem: MGalleryItem {
 
         controller.togglePictureInPictureImpl = { [weak self] enter, control in
             guard let `self` = self else {return}
+            guard let sourceWindow = control.view.window else { return }
             if enter, let viewer = viewer {
-                let frame = control.view.window!.convertToScreen(control.view.convert(control.view.bounds, to: nil))
+                let frame = sourceWindow.convertToScreen(control.view.convert(control.view.bounds, to: nil))
                 for item in viewer.pager.items where item !== self {
                     item.releaseResources()
                 }
@@ -144,12 +147,31 @@ public class MGalleryVideoItem: MGalleryItem {
         
         isPausedGlobalPlayer = GalleryHooks.shared.pauseGlobalAudio(context)
 
-        controller.play(startTime)
+        if let resume = controller.enhancedResumeOnGallery {
+            controller.enhancedResumeOnGallery = nil
+            if resume { controller.play() } else { controller.pause() }
+        } else {
+            controller.play(startTime)
+        }
         controller.viewDidAppear(false)
         observeRegramStreaming()
         applyRegramQuality()
         if !appliedRegramQuality { regramQualityDisposable.set((controller.mediaPlayer.status |> deliverOnMainQueue).start(next: { [weak self] _ in self?.applyRegramQuality() })) }
         self.startTime = 0
+
+        if !didApplyInitialPresentation {
+            didApplyInitialPresentation = true
+            let preferences = PlayerSettingsStore.shared.preferences
+            if preferences.enabled && preferences.defaultPresentation != .gallery {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self,
+                          getGalleryViewer()?.enhancedIsSelectedVideo(self) == true,
+                          self.controller.enhancedPresentation == .gallery else { return }
+                    self.controller.enhancedInitialPresentation = preferences.defaultPresentation
+                    self.controller.togglePictureInPicture()
+                }
+            }
+        }
         
         
         updateMagnifyDisposable.set((magnify.get() |> deliverOnMainQueue).start(next: { [weak self] value in
@@ -175,7 +197,7 @@ public class MGalleryVideoItem: MGalleryItem {
         super.disappear(for: view)
         regramQualityDisposable.set(nil)
         deactivateMediaControls()
-        if isPausedGlobalPlayer {
+        if isPausedGlobalPlayer && controller.style != .pictureInPicture {
             GalleryHooks.shared.resumeGlobalAudio(context)
         }
         if controller.style != .pictureInPicture {
@@ -184,6 +206,13 @@ public class MGalleryVideoItem: MGalleryItem {
         controller.viewDidDisappear(false)
         updateMagnifyDisposable.set(nil)
         playAfter = false
+    }
+
+    func enhancedGalleryWillClose() {
+        if controller.enhancedPresentation == .gallery {
+            controller.pause()
+            controller.enhancedInput?.deactivate()
+        }
     }
     
     public override var status:Signal<MediaResourceStatus, NoError> {

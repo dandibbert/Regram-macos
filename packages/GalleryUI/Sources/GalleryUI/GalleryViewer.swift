@@ -32,6 +32,7 @@ import FoundationUtils
 import ObjcUtils
 import InputDataUI
 import AppAnalytics
+import EnhancedMediaPlayer
 
 public final class GalleryInteractions {
     public var dismiss:(NSEvent)->KeyHandlerResult = { _ in return .rejected}
@@ -508,6 +509,7 @@ public class GalleryViewer: NSResponder {
     
     
     @objc open func windowDidResignKey() {
+        if PlayerSettingsStore.shared.preferences.enabled, pager.selectedItem is MGalleryVideoItem { return }
         self.window.makeKeyAndOrderFront(self)
       //  window.makeFirstResponder(self)
     }
@@ -1815,7 +1817,16 @@ public class GalleryViewer: NSResponder {
         
     }
     
+    func enhancedIsSelectedVideo(_ item: MGalleryVideoItem) -> Bool {
+        return pager.selectedItem === item
+    }
+
+    func enhancedNavigate(forward: Bool) {
+        if forward { pager.next() } else { pager.prev() }
+    }
+
     public func close(_ animated:Bool = false) -> Void {
+        (pager.selectedItem as? MGalleryVideoItem)?.enhancedGalleryWillClose()
         Analytics.shared.screens.hideStandalone(owner: self)
         disposable.dispose()
         readyDispose.set(nil)

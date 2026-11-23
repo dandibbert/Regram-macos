@@ -420,6 +420,7 @@ func installFeatureNavigationHooks() {
     #if !APP_STORE
     regramHooks.makeUpdateController = { AppUpdateViewController() }
     #endif
+    regramHooks.makePlayerSettingsController = { PlayerSettingsController() }
     regramHooks.restartApplication = { restartRegramApplication() }
     regramHooks.selectChat = { context, selected in
         selectModalPeers(window: context.window, context: context, title: regramLocalizedString("ChatPreferences.SelectChat", languageCode: appCurrentLanguage.primaryLanguage.languageCode), settings: [.contacts, .remote, .groups, .channels], limit: 1, selectedPeerIds: Set(selected.map { [$0] } ?? []))

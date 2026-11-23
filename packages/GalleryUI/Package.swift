@@ -42,6 +42,7 @@ let deps: [(String, String)] = [
     ("InputDataUI", "../InputDataUI"),
     ("PerfLab", "../PerfLab"),
     ("AppAnalytics", "../AppAnalytics"),
+    ("EnhancedMediaPlayer", "../EnhancedMediaPlayer"),
 ]
 
 let package = Package(

@@ -174,6 +174,7 @@ private enum AccountInfoEntry<Context: AccountContextProtocol> : TableItemListNo
     case savedMessages(index: Int, viewType: GeneralViewType)
     case bookmarks(index: Int, viewType: GeneralViewType)
     case general(index: Int, viewType: GeneralViewType)
+    case playback(index: Int, viewType: GeneralViewType)
     case stickers(index: Int, viewType: GeneralViewType)
     case notifications(index: Int, viewType: GeneralViewType, status: NotificationAuthorizationStatus, hidePermissionWarning: Bool)
     case language(index: Int, viewType: GeneralViewType, current: String)
@@ -220,6 +221,8 @@ private enum AccountInfoEntry<Context: AccountContextProtocol> : TableItemListNo
             return .index(-101)
         case .bookmarks:
             return .index(-102)
+        case .playback:
+            return .index(-103)
         case .general:
             return .index(7)
         case .proxy:
@@ -292,6 +295,8 @@ private enum AccountInfoEntry<Context: AccountContextProtocol> : TableItemListNo
         case let .regram(index, _):
             return index
         case let .savedMessages(index, _), let .bookmarks(index, _):
+            return index
+        case let .playback(index, _):
             return index
         case let  .general(index, _):
             return index
@@ -417,6 +422,11 @@ private enum AccountInfoEntry<Context: AccountContextProtocol> : TableItemListNo
             return GeneralInteractedRowItem(initialSize, stableId: stableId, name: strings().accountSettingsGeneral, icon: theme.icons.settingsGeneral, activeIcon: theme.icons.settingsGeneralActive, type: .next, viewType: viewType, action: {
                 arguments.presentController(GeneralSettingsViewController(arguments.context), true)
             }, inset:NSEdgeInsets(left: 12, right: 12), customTheme: .initialize(theme, background: .clear))
+        case let .playback(_, viewType):
+            let title = (Locale.preferredLanguages.first ?? "en").hasPrefix("zh") ? "播放器" : "Playback"
+            return GeneralInteractedRowItem(initialSize, stableId: stableId, name: title, icon: theme.icons.settingsGeneral, activeIcon: theme.icons.settingsGeneralActive, type: .next, viewType: viewType, action: {
+                arguments.presentController(SettingsNavigationHooks.shared.makePlayerSettingsController(), true)
+            }, inset: NSEdgeInsets(left: 12, right: 12), customTheme: .initialize(theme, background: .clear))
         case let .stories(_, viewType):
             return GeneralInteractedRowItem(initialSize, stableId: stableId, name: strings().accountSettingsMyProfile, icon: theme.icons.settingsStories, activeIcon: theme.icons.settingsStoriesActive, type: .next, viewType: viewType, action: {
                 SettingsHooks.shared.pushPeerInfo(arguments.context.bindings.rootNavigation(), arguments.context, arguments.context.peerId, false)
@@ -715,6 +725,8 @@ private func accountInfoEntries<Context: AccountContextProtocol>(peerView:PeerVi
     entries.append(.regram(index: index, viewType: .singleItem))
     index += 1
     entries.append(.general(index: index, viewType: .singleItem))
+    index += 1
+    entries.append(.playback(index: index, viewType: .singleItem))
     index += 1
     entries.append(.notifications(index: index, viewType: .singleItem, status: unAuthStatus, hidePermissionWarning: RegramPreferences.shared.settings(accountId: context.peerId.toInt64())["features.hideTabBarPermissionWarnings"].bool))
     index += 1
@@ -1329,6 +1341,10 @@ open class AccountViewController<Context: AccountContextProtocol> : TelegramGene
                 
             } else if navigation.controller is GeneralSettingsViewController<Context> {
                 if let item = tableView.item(stableId: AnyHashable(AccountInfoEntryId.index(7))) {
+                    _ = tableView.select(item: item)
+                }
+            } else if (navigation.controller as? InputDataController)?.identifier.hasPrefix("player.settings.") == true {
+                if let item = tableView.item(stableId: AnyHashable(AccountInfoEntryId.index(-103))) {
                     _ = tableView.select(item: item)
                 }
             } else if (navigation.controller as? SettingsSectionController)?.settingsSection == .sessions {

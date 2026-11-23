@@ -25,6 +25,7 @@ import ColorPalette
 import InAppSettings
 import FoundationUtils
 import ObjcUtils
+import EnhancedMediaPlayer
 
 fileprivate class PublicPhotoView : Control {
     private let avatar: AvatarControl = AvatarControl(font: .avatar(10))
@@ -1332,6 +1333,20 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
         if let selectedView = controller.selectedViewController?.view as? MagnifyView, let item = self.selectedItem {
             item.request()
             lockedTransition = true
+            if item is MGalleryVideoItem && PlayerSettingsStore.shared.preferences.enabled {
+                ioDisposabe.set(nil)
+                selectedView.isHidden = false
+                selectedView.contentSize = item.sizeValue.fitted(contentFrame.size)
+                selectedView.swapView(selectedView.contentView)
+                self.hasInited = true
+                self.lockedTransition = false
+                item.appear(for: selectedView.contentView)
+                addVideoTimebase?((item.stableId, selectedView.contentView))
+                showBackground?()
+                completion?()
+                self.window.applyResponderIfNeeded()
+                return
+            }
             if let oldView = from(item.stableId), let oldWindow = oldView.window, let oldScreen = oldWindow.screen {
                 selectedView.isHidden = true
                 
