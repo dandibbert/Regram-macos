@@ -98,6 +98,21 @@ final class CinemaCoreTests: XCTestCase {
         let simplified = CinemaTitleParser.parse(caption: "[Dynamis One] 转生哥布林有问题吗？ - 08 [1080P]", fileName: nil)
         let traditional = CinemaTitleParser.parse(caption: "[ANi] 轉生哥布林有問題嗎？ - 08 [1080P]", fileName: nil)
         XCTAssertEqual(simplified.seriesKey, traditional.seriesKey)
+
+        let pipeEp = CinemaTitleParser.parse(caption: "XKsub | Jujutsu Kaisen 咒术回战 #jtkaise | 25 | CHS_JAP | 1080P | WEBrip | MP4", fileName: nil)
+        XCTAssertEqual(pipeEp.releaseGroup, "XKsub")
+        XCTAssertEqual(pipeEp.displayTitle, "咒术回战")
+        XCTAssertEqual(pipeEp.originalTitle, "Jujutsu Kaisen")
+        XCTAssertEqual(pipeEp.episodeNumber, 25)
+        XCTAssertEqual(pipeEp.episodeLabel, "第 25 集")
+        XCTAssertEqual(pipeEp.resolution, "1080P")
+        XCTAssertTrue(pipeEp.technicalTags.contains("简日双语"))
+
+        let pipeMovie = CinemaTitleParser.parse(caption: "CoolComic404 | Jujutsu Kaisen 咒术回战 #jtkaise 0 | Movie | 1080P | BDRip | CHS", fileName: nil)
+        XCTAssertEqual(pipeMovie.releaseGroup, "CoolComic404")
+        XCTAssertEqual(pipeMovie.displayTitle, "咒术回战 0")
+        XCTAssertEqual(pipeMovie.episodeLabel, "剧场版")
+        XCTAssertNotEqual(pipeMovie.seriesKey, pipeEp.seriesKey)
     }
 
     func testMergesDifferentParsedKeysSharingSameScrapedExternalId() {
@@ -179,6 +194,25 @@ final class CinemaCoreTests: XCTestCase {
         let reloaded = CinemaPreferencesStore(defaults: defaults, key: "test.prefs")
         XCTAssertTrue(reloaded.isCinemaChannel(accountId: 1, peerId: 42))
         XCTAssertFalse(reloaded.isCinemaChannel(accountId: 2, peerId: 42))
+
+        reloaded.addSearchHistory("咒术回战")
+        reloaded.addSearchHistory("从零开始")
+        reloaded.addSearchHistory("咒术回战")
+        XCTAssertEqual(reloaded.preferences.searchHistory, ["咒术回战", "从零开始"])
+
+        reloaded.recordWatchHistory(CinemaWatchHistoryEntry(
+            accountId: 1,
+            peerId: 42,
+            messageId: 100,
+            seriesKey: "jjk",
+            seriesTitle: "咒术回战",
+            episodeLabel: "第 25 集",
+            duration: 1435,
+            position: 320
+        ))
+        let historyReloaded = CinemaPreferencesStore(defaults: defaults, key: "test.prefs")
+        XCTAssertEqual(historyReloaded.watchHistory(accountId: 1, peerId: 42).count, 1)
+        XCTAssertEqual(historyReloaded.watchHistory(accountId: 1, peerId: 42)[0].episodeLabel, "第 25 集")
     }
 
     func testBangumiScraperDecodesSubjectAndEpisodesAndCaches() async {

@@ -23,11 +23,11 @@ public enum CinemaTitleParser {
         ("(?i)\\b(10bit|10-bit)\\b", "10bit", false),
         ("(?i)\\b(hdr10\\+?|hdr|dv|dolby\\s*vision)\\b", "HDR", false),
         ("(?i)\\b(flac|aac|ac3|eac3|dts)\\b", "", false),
-        ("(简日双语内嵌|简日双语|简日内嵌|简日)", "简日双语", false),
-        ("(繁日双语内嵌|繁日双语|繁日内嵌|繁日)", "繁日双语", false),
-        ("(简繁双语|简繁内封|简繁中字|简繁)", "简繁中字", false),
-        ("(简体中文|简中|CHS)", "简中", false),
-        ("(繁体中文|繁中|CHT)", "繁中", false),
+        ("(简日双语内嵌|简日双语|简日内嵌|简日|(?i)chs[_+\\- ]jap|(?i)jap[_+\\- ]chs|(?i)sc[_+\\- ]jp)", "简日双语", false),
+        ("(繁日双语内嵌|繁日双语|繁日内嵌|繁日|(?i)cht[_+\\- ]jap|(?i)jap[_+\\- ]cht|(?i)tc[_+\\- ]jp)", "繁日双语", false),
+        ("(简繁双语|简繁内封|简繁中字|简繁|(?i)chs[_+\\- ]cht)", "简繁中字", false),
+        ("(简体中文|简中|(?i)\\bchs\\b)", "简中", false),
+        ("(繁体中文|繁中|(?i)\\bcht\\b)", "繁中", false),
         ("(中文字幕|中字|内嵌中字)", "中字", false),
         ("(杜比视界)", "杜比视界", false),
         ("(高码率)", "高码率", false)
@@ -42,16 +42,32 @@ public enum CinemaTitleParser {
         working = stripVideoExtension(from: working)
 
         var releaseGroup: String?
-        if let (group, rest) = extractLeadingReleaseGroup(from: working) {
-            releaseGroup = group
-            working = rest
-        }
-
         var resolution: String?
         var technicalTags: [String] = []
         var year: Int?
         var episodeNumber: Double?
         var isSpecial = false
+        var isMovie = false
+        var season: Int?
+        var arcTitle: String?
+
+        let pipeSegments = splitPipeSegments(working)
+        if pipeSegments.count >= 3 {
+            let parsedPipe = parsePipeSegments(pipeSegments)
+            releaseGroup = parsedPipe.releaseGroup
+            working = parsedPipe.titleSegment
+            episodeNumber = parsedPipe.episodeNumber
+            isSpecial = parsedPipe.isSpecial
+            isMovie = parsedPipe.isMovie
+            season = parsedPipe.season
+            arcTitle = parsedPipe.arcTitle
+            year = parsedPipe.year
+            resolution = parsedPipe.resolution
+            technicalTags = parsedPipe.technicalTags
+        } else if let (group, rest) = extractLeadingReleaseGroup(from: working) {
+            releaseGroup = group
+            working = rest
+        }
 
         let (withoutBrackets, bracketContents) = extractBrackets(from: working)
         working = withoutBrackets
@@ -87,21 +103,21 @@ public enum CinemaTitleParser {
         for tag in inlineTech.tags where !technicalTags.contains(tag) {
             technicalTags.append(tag)
         }
+        if matchesRegex("(?i)\\bmovie\\b|剧场版|劇場版", in: working) {
+            isMovie = true
+        }
         working = stripInlineTechNoise(from: working)
 
         if year == nil, let extractedYear = extractInlineYear(from: &working) {
             year = extractedYear
         }
 
-        var season: Int?
-        var arcTitle: String?
-
         if let se = extractSeasonEpisodeCode(from: &working) {
             season = se.season
             episodeNumber = se.episode
         }
 
-        if episodeNumber == nil, let ep = extractEpisode(from: &working) {
+        if episodeNumber == nil && !isMovie, let ep = extractEpisode(from: &working) {
             episodeNumber = ep.number
             isSpecial = ep.special
         }
@@ -122,9 +138,9 @@ public enum CinemaTitleParser {
         let originalTitle = split.original
 
         let franchiseKey = normalizeKey(displayTitle)
-        let seriesKey = buildSeriesKey(franchiseKey: franchiseKey, season: season, arcTitle: arcTitle)
-        let scrapeQuery = buildScrapeQuery(displayTitle: displayTitle, originalTitle: originalTitle, season: season, arcTitle: arcTitle)
-        let episodeLabel = makeEpisodeLabel(episodeNumber: episodeNumber, isSpecial: isSpecial)
+        let seriesKey = buildSeriesKey(franchiseKey: franchiseKey, season: season, arcTitle: arcTitle, isMovie: isMovie)
+        let scrapeQuery = buildScrapeQuery(displayTitle: displayTitle, originalTitle: originalTitle, season: season, arcTitle: arcTitle, isMovie: isMovie)
+        let episodeLabel = makeEpisodeLabel(episodeNumber: episodeNumber, isSpecial: isSpecial, isMovie: isMovie)
 
         return CinemaParsedTitle(
             displayTitle: displayTitle,
@@ -523,8 +539,91 @@ public enum CinemaTitleParser {
         return String(String.UnicodeScalarView(allowed))
     }
 
-    private static func buildSeriesKey(franchiseKey: String, season: Int?, arcTitle: String?) -> String {
+    private static func splitPipeSegments(_ text: String) -> [String] {
+        let normalized = text.replacingOccurrences(of: "｜", with: "|")
+        return normalized
+            .components(separatedBy: "|")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private struct PipeParseResult {
+        var releaseGroup: String?
+        var titleSegment: String
+        var episodeNumber: Double?
+        var isSpecial: Bool = false
+        var isMovie: Bool = false
+        var season: Int?
+        var arcTitle: String?
+        var year: Int?
+        var resolution: String?
+        var technicalTags: [String] = []
+    }
+
+    private static func parsePipeSegments(_ segments: [String]) -> PipeParseResult {
+        var idx = 0
+        var releaseGroup: String?
+        if segments.count >= 2 && segments[0].count <= 26 && parseBracketEpisode(segments[0]) == nil {
+            releaseGroup = segments[0].trimmingCharacters(in: CharacterSet(charactersIn: "[]【】() "))
+            idx = 1
+        }
+        var titleParts: [String] = []
+        var result = PipeParseResult(releaseGroup: releaseGroup, titleSegment: "")
+
+        for i in idx..<segments.count {
+            let seg = segments[i]
+            if i == idx {
+                titleParts.append(seg)
+                continue
+            }
+            if matchesRegex("^(?i)(movie|film|剧场版|劇場版)$", in: seg) {
+                result.isMovie = true
+                continue
+            }
+            if result.episodeNumber == nil, let ep = parseBracketEpisode(seg) {
+                result.episodeNumber = ep.number
+                result.isSpecial = ep.special
+                continue
+            }
+            var mutableSeg = seg
+            if result.episodeNumber == nil, let se = extractSeasonEpisodeCode(from: &mutableSeg) {
+                result.season = se.season
+                result.episodeNumber = se.episode
+                continue
+            }
+            if result.year == nil, let y = parseStandaloneYear(seg) {
+                result.year = y
+                continue
+            }
+            let tech = extractTechTags(from: seg)
+            let isContainer = matchesRegex("^(?i)(mp4|mkv|avi|mov|ts|webrip|web-dl|bdrip|chs|cht|chs_jap|cht_jap|jap|jpn|eng|aac|flac|hevc|avc|10bit|8bit|hdr)$", in: seg)
+            if tech.resolution != nil || !tech.tags.isEmpty || isContainer {
+                if result.resolution == nil, let res = tech.resolution {
+                    result.resolution = res
+                }
+                for tag in tech.tags where !result.technicalTags.contains(tag) {
+                    result.technicalTags.append(tag)
+                }
+                continue
+            }
+            if let seasonRes = extractSeasonAndArc(from: &mutableSeg) {
+                if result.season == nil { result.season = seasonRes.season }
+                if result.arcTitle == nil { result.arcTitle = seasonRes.arc }
+                continue
+            }
+            if titleParts.count < 2 && seg.count <= 48 && !matchesRegex("^(?i)(v\\d+|end|fin|raw|raws)$", in: seg) {
+                titleParts.append(seg)
+            }
+        }
+        result.titleSegment = titleParts.joined(separator: " ")
+        return result
+    }
+
+    private static func buildSeriesKey(franchiseKey: String, season: Int?, arcTitle: String?, isMovie: Bool) -> String {
         let base = franchiseKey.isEmpty ? "untitled" : franchiseKey
+        if isMovie {
+            return "\(base)#movie"
+        }
         if let season {
             return "\(base)#s\(season)"
         }
@@ -534,9 +633,13 @@ public enum CinemaTitleParser {
         return base
     }
 
-    private static func buildScrapeQuery(displayTitle: String, originalTitle: String?, season: Int?, arcTitle: String?) -> String {
+    private static func buildScrapeQuery(displayTitle: String, originalTitle: String?, season: Int?, arcTitle: String?, isMovie: Bool) -> String {
         var parts = [displayTitle]
-        if let season, season > 1 {
+        if isMovie {
+            if !displayTitle.contains("剧场版") && !displayTitle.contains("劇場版") {
+                parts.insert("剧场版", at: 0)
+            }
+        } else if let season, season > 1 {
             parts.append("第\(season)季")
         } else if let arcTitle, !arcTitle.isEmpty {
             parts.append(arcTitle)
@@ -548,7 +651,10 @@ public enum CinemaTitleParser {
         return originalTitle ?? displayTitle
     }
 
-    private static func makeEpisodeLabel(episodeNumber: Double?, isSpecial: Bool) -> String? {
+    private static func makeEpisodeLabel(episodeNumber: Double?, isSpecial: Bool, isMovie: Bool) -> String? {
+        if isMovie {
+            return "剧场版"
+        }
         guard let episodeNumber else { return isSpecial ? "特别篇" : nil }
         let formatted = CinemaFormatting.episodeNumber(episodeNumber)
         if isSpecial {

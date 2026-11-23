@@ -244,7 +244,7 @@ func installChatUIHooks() {
             message: message,
             nil,
             nil,
-            type: .alone,
+            type: .messages([message]),
             reversed: false,
             chatMode: .history,
             chatLocation: .peer(peerId)

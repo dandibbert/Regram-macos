@@ -59,6 +59,8 @@ public struct CinemaRootView: View {
                 Group {
                     if let series = viewModel.selectedSeries {
                         CinemaSeriesDetailView(viewModel: viewModel, series: series, palette: palette)
+                    } else if viewModel.showHistoryView {
+                        CinemaHistoryView(viewModel: viewModel, palette: palette)
                     } else if viewModel.isSearching {
                         CinemaSearchResultsView(viewModel: viewModel, palette: palette)
                     } else {
@@ -84,6 +86,21 @@ private struct CinemaTopBar: View {
         HStack(spacing: 12) {
             if viewModel.selectedSeries != nil {
                 Button(action: { viewModel.closeSeriesDetail() }) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("返回片单")
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .foregroundColor(palette.primaryText)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(palette.subtleFill)
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            } else if viewModel.showHistoryView {
+                Button(action: { viewModel.closeHistoryView() }) {
                     HStack(spacing: 5) {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 13, weight: .semibold))
@@ -155,6 +172,22 @@ private struct CinemaTopBar: View {
             .background(palette.subtleFill)
             .overlay(RoundedRectangle(cornerRadius: 9).stroke(palette.border, lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: 9))
+
+            Button(action: { viewModel.toggleHistoryView() }) {
+                HStack(spacing: 4) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 12.5))
+                    Text("历史")
+                        .font(.system(size: 12.5, weight: .medium))
+                }
+                .foregroundColor(viewModel.showHistoryView ? .white : palette.primaryText)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(viewModel.showHistoryView ? palette.accent : palette.subtleFill)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
+            .help("观看历史与搜索历史")
 
             Button(action: { viewModel.togglePosterAspect() }) {
                 Image(systemName: viewModel.posterAspect == .poster ? "rectangle.grid.2x2" : "rectangle.split.2x2")
@@ -330,7 +363,13 @@ private struct CinemaHomeView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
-                if !viewModel.catalog.continueWatching.isEmpty {
+                if !viewModel.searchHistory.isEmpty {
+                    CinemaSearchHistoryStrip(viewModel: viewModel, palette: palette)
+                }
+
+                if !viewModel.watchHistory.isEmpty {
+                    recentHistoryShelf
+                } else if !viewModel.catalog.continueWatching.isEmpty {
                     continueWatchingSection
                 }
 
@@ -382,6 +421,31 @@ private struct CinemaHomeView: View {
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 20)
+        }
+    }
+
+    private var recentHistoryShelf: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("最近观看")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundColor(palette.primaryText)
+                Spacer()
+                Button(action: { viewModel.toggleHistoryView() }) {
+                    Text("查看全部 (\(viewModel.watchHistory.count))")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(palette.accent)
+                }
+                .buttonStyle(.plain)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 14) {
+                    ForEach(viewModel.watchHistory.prefix(10)) { entry in
+                        CinemaWatchHistoryCard(viewModel: viewModel, entry: entry, palette: palette)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
         }
     }
 
@@ -743,6 +807,43 @@ private struct CinemaSeriesDetailView: View {
     let series: CinemaSeries
     let palette: CinemaPalette
     @State private var expandedSummary = false
+    @State private var reverseOrder = false
+    @State private var selectedReleaseGroup: String?
+
+    private var availableReleaseGroups: [String] {
+        var groups: [String] = []
+        for ep in series.episodes {
+            for v in ep.versions {
+                if let g = v.parsed.releaseGroup, !g.isEmpty, !groups.contains(g) {
+                    groups.append(g)
+                }
+            }
+        }
+        return groups
+    }
+
+    private var displayedEpisodes: [CinemaEpisode] {
+        let filtered: [CinemaEpisode]
+        if let group = selectedReleaseGroup {
+            filtered = series.episodes.compactMap { ep in
+                let matching = ep.versions.filter { $0.parsed.releaseGroup == group }
+                guard !matching.isEmpty else { return nil }
+                return CinemaEpisode(
+                    id: ep.id,
+                    seriesKey: ep.seriesKey,
+                    season: ep.season,
+                    episodeNumber: ep.episodeNumber,
+                    episodeLabel: ep.episodeLabel,
+                    isSpecial: ep.isSpecial,
+                    versions: matching,
+                    scrapedInfo: ep.scrapedInfo
+                )
+            }
+        } else {
+            filtered = series.episodes
+        }
+        return reverseOrder ? filtered.reversed() : filtered
+    }
 
     private var posterImage: NSImage? {
         series.metadata?.posterURL.flatMap { viewModel.remoteImages[$0] }
@@ -763,10 +864,26 @@ private struct CinemaSeriesDetailView: View {
                         seasonSwitcher(seasons)
                     }
 
-                    HStack {
-                        Text(series.isSeries ? "选集（共 \(series.episodes.count) 集）" : "影片文件")
+                    HStack(spacing: 10) {
+                        Text(series.isSeries ? "选集（共 \(displayedEpisodes.count) 集）" : "影片文件")
                             .font(.system(size: 16, weight: .bold))
                             .foregroundColor(palette.primaryText)
+                        if series.episodes.count > 1 {
+                            Button(action: { reverseOrder.toggle() }) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: reverseOrder ? "arrow.down" : "arrow.up")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                    Text(reverseOrder ? "倒序" : "正序")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                }
+                                .foregroundColor(palette.secondaryText)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(palette.subtleFill)
+                                .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
                         Spacer()
                         if viewModel.scrapingKeys.contains(series.seriesKey) {
                             HStack(spacing: 6) {
@@ -778,8 +895,39 @@ private struct CinemaSeriesDetailView: View {
                         }
                     }
 
+                    let groups = availableReleaseGroups
+                    if groups.count > 1 {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 7) {
+                                Button(action: { selectedReleaseGroup = nil }) {
+                                    Text("全部字幕组")
+                                        .font(.system(size: 11.5, weight: selectedReleaseGroup == nil ? .semibold : .regular))
+                                        .foregroundColor(selectedReleaseGroup == nil ? .white : palette.secondaryText)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4.5)
+                                        .background(selectedReleaseGroup == nil ? palette.accent : palette.subtleFill)
+                                        .clipShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                ForEach(groups, id: \.self) { group in
+                                    let isSel = selectedReleaseGroup == group
+                                    Button(action: { selectedReleaseGroup = isSel ? nil : group }) {
+                                        Text(group)
+                                            .font(.system(size: 11.5, weight: isSel ? .semibold : .regular))
+                                            .foregroundColor(isSel ? .white : palette.secondaryText)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 4.5)
+                                            .background(isSel ? palette.accent : palette.subtleFill)
+                                            .clipShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+
                     LazyVStack(spacing: 10) {
-                        ForEach(series.episodes) { episode in
+                        ForEach(displayedEpisodes) { episode in
                             CinemaEpisodeRow(
                                 viewModel: viewModel,
                                 series: series,
@@ -975,7 +1123,7 @@ private struct CinemaSeriesDetailView: View {
                 ForEach(seasons) { item in
                     let isCurrent = item.seriesKey == series.seriesKey
                     Button(action: { viewModel.openSeries(item) }) {
-                        Text(item.seasonBadgeText ?? "默认季")
+                        Text(item.seasonBadgeText ?? (item.metadata?.airDate.map { String($0.prefix(4)) + " 正篇" } ?? "正篇"))
                             .font(.system(size: 12.5, weight: isCurrent ? .semibold : .regular))
                             .foregroundColor(isCurrent ? .white : palette.secondaryText)
                             .padding(.horizontal, 13)
@@ -1197,6 +1345,10 @@ private struct CinemaSearchResultsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                if !viewModel.searchHistory.isEmpty {
+                    CinemaSearchHistoryStrip(viewModel: viewModel, palette: palette)
+                }
+
                 HStack(spacing: 10) {
                     Text("搜索「\(viewModel.activeSearchQuery)」")
                         .font(.system(size: 18, weight: .bold))
@@ -1261,6 +1413,343 @@ private struct CinemaSearchResultsView: View {
             .padding(.horizontal, 22)
             .padding(.vertical, 20)
         }
+    }
+}
+
+private struct CinemaSearchHistoryStrip: View {
+    @ObservedObject var viewModel: CinemaChannelViewModel
+    let palette: CinemaPalette
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "clock")
+                .font(.system(size: 11))
+                .foregroundColor(palette.tertiaryText)
+            Text("最近搜索")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundColor(palette.secondaryText)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(viewModel.searchHistory, id: \.self) { query in
+                        HStack(spacing: 4) {
+                            Button(action: { viewModel.applySearchHistory(query) }) {
+                                Text(query)
+                                    .font(.system(size: 11.5))
+                                    .foregroundColor(palette.primaryText)
+                            }
+                            .buttonStyle(.plain)
+                            Button(action: { viewModel.removeSearchHistory(query) }) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundColor(palette.tertiaryText)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(palette.subtleFill)
+                        .clipShape(Capsule())
+                    }
+                }
+            }
+            Button("清空") {
+                viewModel.clearSearchHistory()
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 11))
+            .foregroundColor(palette.tertiaryText)
+        }
+    }
+}
+
+private struct CinemaWatchHistoryCard: View {
+    @ObservedObject var viewModel: CinemaChannelViewModel
+    let entry: CinemaWatchHistoryEntry
+    let palette: CinemaPalette
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: { viewModel.playHistoryEntry(entry) }) {
+            VStack(alignment: .leading, spacing: 6) {
+                Color.clear
+                    .frame(width: 224, height: 126)
+                    .overlay(
+                        CinemaArtworkImage(
+                            remoteImage: viewModel.metadataMap[entry.seriesKey]?.backdropURL.flatMap { viewModel.remoteImages[$0] }
+                                ?? viewModel.metadataMap[entry.seriesKey]?.posterURL.flatMap { viewModel.remoteImages[$0] },
+                            fallbackThumb: viewModel.videoThumbnails[entry.recordUniqueKey],
+                            title: entry.seriesTitle,
+                            palette: palette
+                        )
+                    )
+                    .overlay(
+                        LinearGradient(
+                            colors: [.clear, Color.black.opacity(0.78)],
+                            startPoint: .center,
+                            endPoint: .bottom
+                        )
+                    )
+                    .overlay(
+                        Group {
+                            if hovered {
+                                ZStack {
+                                    Color.black.opacity(0.28)
+                                    Image(systemName: "play.circle.fill")
+                                        .font(.system(size: 36))
+                                        .foregroundColor(.white)
+                                }
+                            }
+                        }
+                    )
+                    .overlay(
+                        VStack(alignment: .leading, spacing: 5) {
+                            Spacer()
+                            HStack {
+                                Text(entry.episodeLabel)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2)
+                                    .background(Color.black.opacity(0.68))
+                                    .clipShape(Capsule())
+                                Spacer()
+                                if entry.position > 5 {
+                                    Text(CinemaFormatting.duration(entry.position))
+                                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                        .foregroundColor(.white.opacity(0.9))
+                                } else if entry.duration > 0 {
+                                    Text(CinemaFormatting.duration(entry.duration))
+                                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                        .foregroundColor(.white.opacity(0.85))
+                                }
+                            }
+                            if entry.progress > 0.01 {
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(Color.white.opacity(0.25))
+                                        Capsule().fill(palette.accent)
+                                            .frame(width: max(5, geo.size.width * entry.progress))
+                                    }
+                                }
+                                .frame(height: 3)
+                            }
+                        }
+                        .padding(9)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(hovered ? palette.accent.opacity(0.75) : palette.border, lineWidth: 1)
+                    )
+
+                Text(entry.seriesTitle)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(palette.primaryText)
+                    .lineLimit(1)
+            }
+            .frame(width: 224)
+            .scaleEffect(hovered ? 1.02 : 1.0)
+            .animation(.easeOut(duration: 0.15), value: hovered)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .contextMenu {
+            Button("继续播放") { viewModel.playHistoryEntry(entry) }
+            Button("在聊天中定位") { viewModel.locateHistoryEntryInChat(entry) }
+            Divider()
+            Button("从历史记录移除") { viewModel.removeWatchHistoryEntry(entry) }
+        }
+    }
+}
+
+private struct CinemaHistoryView: View {
+    @ObservedObject var viewModel: CinemaChannelViewModel
+    let palette: CinemaPalette
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                if !viewModel.searchHistory.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("搜索历史")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundColor(palette.primaryText)
+                            Spacer()
+                            Button("清空搜索历史") {
+                                viewModel.clearSearchHistory()
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 12))
+                            .foregroundColor(palette.secondaryText)
+                        }
+                        CinemaSearchHistoryStrip(viewModel: viewModel, palette: palette)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("观看历史（共 \(viewModel.watchHistory.count) 条）")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundColor(palette.primaryText)
+                        Spacer()
+                        if !viewModel.watchHistory.isEmpty {
+                            Button("清空观看历史") {
+                                viewModel.clearWatchHistory()
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 12))
+                            .foregroundColor(.red.opacity(0.85))
+                        }
+                    }
+
+                    if viewModel.watchHistory.isEmpty {
+                        VStack(spacing: 10) {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.system(size: 34))
+                                .foregroundColor(palette.tertiaryText)
+                            Text("还没有播放记录，点击任意剧集开始观看后会记录在这里")
+                                .font(.system(size: 13.5))
+                                .foregroundColor(palette.secondaryText)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 70)
+                    } else {
+                        LazyVStack(spacing: 10) {
+                            ForEach(viewModel.watchHistory) { entry in
+                                CinemaHistoryListRow(viewModel: viewModel, entry: entry, palette: palette)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
+        }
+    }
+}
+
+private struct CinemaHistoryListRow: View {
+    @ObservedObject var viewModel: CinemaChannelViewModel
+    let entry: CinemaWatchHistoryEntry
+    let palette: CinemaPalette
+    @State private var hovered = false
+
+    private static let timeFormatter: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .short
+        return f
+    }()
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Button(action: { viewModel.playHistoryEntry(entry) }) {
+                Color.clear
+                    .frame(width: 144, height: 82)
+                    .overlay(
+                        CinemaArtworkImage(
+                            remoteImage: viewModel.metadataMap[entry.seriesKey]?.backdropURL.flatMap { viewModel.remoteImages[$0] }
+                                ?? viewModel.metadataMap[entry.seriesKey]?.posterURL.flatMap { viewModel.remoteImages[$0] },
+                            fallbackThumb: viewModel.videoThumbnails[entry.recordUniqueKey],
+                            title: entry.seriesTitle,
+                            palette: palette
+                        )
+                    )
+                    .overlay(
+                        Group {
+                            if hovered {
+                                ZStack {
+                                    Color.black.opacity(0.32)
+                                    Image(systemName: "play.circle.fill")
+                                        .font(.system(size: 28))
+                                        .foregroundColor(.white)
+                                }
+                            }
+                        }
+                    )
+                    .overlay(
+                        VStack {
+                            Spacer()
+                            if entry.progress > 0.01 {
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Rectangle().fill(Color.white.opacity(0.22))
+                                        Rectangle().fill(palette.accent)
+                                            .frame(width: geo.size.width * entry.progress)
+                                    }
+                                }
+                                .frame(height: 3)
+                            }
+                        }
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(entry.seriesTitle)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(palette.primaryText)
+                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    Text(entry.episodeLabel)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(palette.accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(palette.accent.opacity(0.14))
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                    if entry.position > 5 && entry.duration > 0 {
+                        Text("已看 \(CinemaFormatting.duration(entry.position)) / \(CinemaFormatting.duration(entry.duration))")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(palette.secondaryText)
+                    } else if entry.duration > 0 {
+                        Text("时长 \(CinemaFormatting.duration(entry.duration))")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(palette.secondaryText)
+                    }
+                    Text("· \(Self.timeFormatter.localizedString(for: entry.watchedAt, relativeTo: Date()))")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(palette.tertiaryText)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { viewModel.playHistoryEntry(entry) }
+
+            Spacer()
+
+            HStack(spacing: 8) {
+                Button(action: { viewModel.locateHistoryEntryInChat(entry) }) {
+                    Image(systemName: "arrow.up.right.square")
+                        .font(.system(size: 12.5))
+                        .foregroundColor(palette.secondaryText)
+                        .frame(width: 28, height: 28)
+                        .background(palette.subtleFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+                .help("在聊天记录中定位")
+
+                Button(action: { viewModel.removeWatchHistoryEntry(entry) }) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 12))
+                        .foregroundColor(palette.tertiaryText)
+                        .frame(width: 28, height: 28)
+                        .background(palette.subtleFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+                .help("删除此条历史")
+            }
+        }
+        .padding(10)
+        .background(hovered ? palette.cardSurface : palette.cardSurface.opacity(viewModel.isDarkTheme ? 0.62 : 0.85))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .stroke(hovered ? palette.accent.opacity(0.45) : palette.border, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .onHover { hovered = $0 }
     }
 }
 

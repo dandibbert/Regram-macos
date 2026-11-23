@@ -42,7 +42,7 @@ public actor CinemaMetadataCache {
                 ?? URL(fileURLWithPath: NSTemporaryDirectory())
             self.cacheDirectory = base.appendingPathComponent("RegramCinema", isDirectory: true)
         }
-        self.indexFileURL = self.cacheDirectory.appendingPathComponent("metadata-cache-v2.json")
+        self.indexFileURL = self.cacheDirectory.appendingPathComponent("metadata-cache-v3.json")
     }
 
     private func loadIfNeeded() {
@@ -284,7 +284,7 @@ public actor CinemaMetadataScraper {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
 
-        let payload = BangumiSearchRequest(keyword: query, filter: .init(type: [2, 6]))
+        let payload = BangumiSearchRequest(keyword: query, filter: .init(type: [2]))
         request.httpBody = try? JSONEncoder().encode(payload)
 
         guard let (data, response) = try? await http.data(for: request),
@@ -355,32 +355,72 @@ public actor CinemaMetadataScraper {
     }
 
     private func bangumiNameRelevance(_ subject: BangumiSubject, normalizedRefs: [String]) -> Int {
-        let candidates = [subject.name_cn ?? "", subject.name]
-            .map { CinemaTitleParser.normalizeKey($0) }
-            .filter { $0.count >= 2 }
+        let rawCandidates = [subject.name_cn ?? "", subject.name].filter { !$0.isEmpty }
         var best = 0
         for ref in normalizedRefs {
-            for cand in candidates {
+            let refCJK = cjkCharacters(ref)
+            let refWords = latinWords(ref)
+            for rawCand in rawCandidates {
+                let cand = CinemaTitleParser.normalizeKey(rawCand)
+                guard cand.count >= 2 else { continue }
                 if cand == ref {
                     best = max(best, 120)
-                } else if (cand.contains(ref) && ref.count >= 3) || (ref.contains(cand) && cand.count >= 3) {
-                    let ratio = Double(min(cand.count, ref.count)) / Double(max(cand.count, ref.count))
-                    best = max(best, Int(45 + ratio * 55))
-                } else {
-                    let refSet = Set(ref)
-                    let candSet = Set(cand)
-                    let common = refSet.intersection(candSet).count
-                    let minCount = min(refSet.count, candSet.count)
-                    if minCount >= 3 {
-                        let overlap = Double(common) / Double(minCount)
-                        if overlap >= 0.65 {
-                            best = max(best, Int(overlap * 45))
+                    continue
+                }
+                let candCJK = cjkCharacters(cand)
+                if !refCJK.isEmpty && !candCJK.isEmpty {
+                    let refCJKStr = String(refCJK)
+                    let candCJKStr = String(candCJK)
+                    if candCJKStr == refCJKStr {
+                        best = max(best, 115)
+                    } else if (candCJKStr.contains(refCJKStr) && refCJKStr.count >= 2) || (refCJKStr.contains(candCJKStr) && candCJKStr.count >= 2) {
+                        let ratio = Double(min(candCJKStr.count, refCJKStr.count)) / Double(max(candCJKStr.count, refCJKStr.count))
+                        best = max(best, Int(55 + ratio * 50))
+                    } else {
+                        let common = Set(refCJK).intersection(Set(candCJK)).count
+                        let minCount = min(Set(refCJK).count, Set(candCJK).count)
+                        if minCount >= 3 {
+                            let overlap = Double(common) / Double(minCount)
+                            if overlap >= 0.72 {
+                                best = max(best, Int(overlap * 50))
+                            }
+                        }
+                    }
+                    continue
+                }
+                let candWords = latinWords(rawCand)
+                if !refWords.isEmpty && !candWords.isEmpty {
+                    if cand.contains(ref) && ref.count >= 4 {
+                        best = max(best, 80)
+                    } else if ref.contains(cand) && cand.count >= 4 {
+                        best = max(best, 75)
+                    } else {
+                        let common = refWords.intersection(candWords).count
+                        let denom = max(1, min(refWords.count, candWords.count))
+                        let ratio = Double(common) / Double(denom)
+                        if common >= 1 && ratio >= 0.6 {
+                            best = max(best, Int(45 + ratio * 40))
                         }
                     }
                 }
             }
         }
         return best
+    }
+
+    private func cjkCharacters(_ text: String) -> [Character] {
+        return text.filter { ch in
+            ch.unicodeScalars.contains { s in
+                let v = s.value
+                return (0x4E00...0x9FFF).contains(v) || (0x3400...0x4DBF).contains(v) || (0x3040...0x30FF).contains(v)
+            }
+        }
+    }
+
+    private func latinWords(_ text: String) -> Set<String> {
+        let lower = text.lowercased()
+        let parts = lower.split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.map(String.init)
+        return Set(parts.filter { $0.count >= 2 })
     }
 
     private func bangumiBonusScore(_ subject: BangumiSubject, season: Int?) -> Int {

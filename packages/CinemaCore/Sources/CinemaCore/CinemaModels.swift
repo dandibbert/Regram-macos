@@ -400,10 +400,13 @@ public struct CinemaSeries: Identifiable, Equatable, Sendable {
             return "第 \(CinemaFormatting.episodeNumber(maxEp)) 集"
         }
         if let total = metadata?.totalEpisodes, total > 1, episodes.count <= total {
+            if let maxEp, Int(maxEp.rounded(.up)) > total {
+                return "共 \(episodes.count) 集"
+            }
             if episodes.count == total {
                 return "全 \(total) 集"
             }
-            if let maxEp, Int(maxEp.rounded(.up)) <= total {
+            if let maxEp {
                 return "至 \(CinemaFormatting.episodeNumber(maxEp)) / \(total) 集"
             }
             return "\(episodes.count)/\(total) 集"

@@ -41,6 +41,9 @@ public final class CinemaChannelViewModel: ObservableObject {
     @Published public var tmdbAPIKey: String
 
     @Published public var selectedSeriesKey: String?
+    @Published public var showHistoryView: Bool = false
+    @Published public var searchHistory: [String] = []
+    @Published public var watchHistory: [CinemaWatchHistoryEntry] = []
     @Published public var metadataMap: [String: CinemaMetadata] = [:]
     @Published public var scrapingKeys: Set<String> = []
     @Published public var remoteImages: [String: NSImage] = [:]
@@ -66,6 +69,7 @@ public final class CinemaChannelViewModel: ObservableObject {
     private let peerDisposable = MetaDisposable()
     private let browseDisposable = MetaDisposable()
     private let searchDisposable = MetaDisposable()
+    private let historyLoadDisposable = MetaDisposable()
     private var thumbnailDisposables: [String: Disposable] = [:]
     private var loadingImageURLs: Set<String> = []
     private var scrapeQueueTask: Task<Void, Never>?
@@ -85,6 +89,8 @@ public final class CinemaChannelViewModel: ObservableObject {
         self.scrapingEnabled = prefs.scrapingEnabled
         self.autoPlayNextEpisode = prefs.autoPlayNextEpisode
         self.tmdbAPIKey = prefs.tmdbAPIKey
+        self.searchHistory = prefs.searchHistory
+        self.watchHistory = CinemaPreferencesStore.shared.watchHistory(accountId: accountId, peerId: peerId.toInt64())
 
         loadPeerInfo()
         installObservers()
@@ -100,6 +106,7 @@ public final class CinemaChannelViewModel: ObservableObject {
         peerDisposable.dispose()
         browseDisposable.dispose()
         searchDisposable.dispose()
+        historyLoadDisposable.dispose()
         thumbnailDisposables.values.forEach { $0.dispose() }
         scrapeQueueTask?.cancel()
         searchDebounceTask?.cancel()
@@ -140,12 +147,111 @@ public final class CinemaChannelViewModel: ObservableObject {
     }
 
     public func openSeries(_ series: CinemaSeries) {
+        showHistoryView = false
         selectedSeriesKey = series.seriesKey
         ensureScraped(series: series, forceRefresh: false)
     }
 
     public func closeSeriesDetail() {
         selectedSeriesKey = nil
+    }
+
+    public func toggleHistoryView() {
+        if showHistoryView {
+            showHistoryView = false
+        } else {
+            selectedSeriesKey = nil
+            showHistoryView = true
+            reloadHistoryFromStore()
+        }
+    }
+
+    public func closeHistoryView() {
+        showHistoryView = false
+    }
+
+    public func applySearchHistory(_ query: String) {
+        showHistoryView = false
+        selectedSeriesKey = nil
+        searchText = query
+        activeSearchQuery = query
+        CinemaPreferencesStore.shared.addSearchHistory(query)
+        reloadHistoryFromStore()
+        runServerSearch(query: query, reset: true)
+    }
+
+    public func removeSearchHistory(_ query: String) {
+        CinemaPreferencesStore.shared.removeSearchHistory(query)
+        reloadHistoryFromStore()
+    }
+
+    public func clearSearchHistory() {
+        CinemaPreferencesStore.shared.clearSearchHistory()
+        reloadHistoryFromStore()
+    }
+
+    public func removeWatchHistoryEntry(_ entry: CinemaWatchHistoryEntry) {
+        CinemaPreferencesStore.shared.removeWatchHistory(id: entry.id)
+        reloadHistoryFromStore()
+    }
+
+    public func clearWatchHistory() {
+        CinemaPreferencesStore.shared.clearWatchHistory(accountId: accountId, peerId: peerId.toInt64())
+        reloadHistoryFromStore()
+    }
+
+    public func playHistoryEntry(_ entry: CinemaWatchHistoryEntry) {
+        if let message = messagesByKey[entry.recordUniqueKey] {
+            activePlaybackSeriesKey = entry.seriesKey
+            activePlaybackEpisodeId = nil
+            CinemaPreferencesStore.shared.recordWatchHistory(CinemaWatchHistoryEntry(
+                accountId: entry.accountId,
+                peerId: entry.peerId,
+                messageId: entry.messageId,
+                namespace: entry.namespace,
+                seriesKey: entry.seriesKey,
+                seriesTitle: entry.seriesTitle,
+                episodeLabel: entry.episodeLabel,
+                duration: entry.duration,
+                position: entry.position,
+                watchedAt: Date()
+            ))
+            reloadHistoryFromStore()
+            CinemaUIHooks.shared.showVideoMessage(context, message, peerId)
+            return
+        }
+        let messageId = MessageId(peerId: PeerId(entry.peerId), namespace: entry.namespace, id: entry.messageId)
+        historyLoadDisposable.set((context.engine.messages.getMessagesLoadIfNecessary([messageId]) |> deliverOnMainQueue).start(next: { [weak self] result in
+            guard let self else { return }
+            if case let .result(messages) = result, let message = messages.first {
+                self.messagesByKey[entry.recordUniqueKey] = message
+                CinemaPreferencesStore.shared.recordWatchHistory(CinemaWatchHistoryEntry(
+                    accountId: entry.accountId,
+                    peerId: entry.peerId,
+                    messageId: entry.messageId,
+                    namespace: entry.namespace,
+                    seriesKey: entry.seriesKey,
+                    seriesTitle: entry.seriesTitle,
+                    episodeLabel: entry.episodeLabel,
+                    duration: entry.duration,
+                    position: entry.position,
+                    watchedAt: Date()
+                ))
+                self.reloadHistoryFromStore()
+                CinemaUIHooks.shared.showVideoMessage(self.context, message, self.peerId)
+            }
+        }))
+    }
+
+    public func locateHistoryEntryInChat(_ entry: CinemaWatchHistoryEntry) {
+        let messageId = MessageId(peerId: PeerId(entry.peerId), namespace: entry.namespace, id: entry.messageId)
+        onLocateMessage?(messageId)
+    }
+
+    private func reloadHistoryFromStore() {
+        let prefs = CinemaPreferencesStore.shared.preferences
+        searchHistory = prefs.searchHistory
+        watchHistory = CinemaPreferencesStore.shared.watchHistory(accountId: accountId, peerId: peerId.toInt64())
     }
 
     public func updateFilter(_ next: CinemaFilterKind) {
@@ -208,6 +314,10 @@ public final class CinemaChannelViewModel: ObservableObject {
         searchText = newText
         let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
         activeSearchQuery = trimmed
+        if !trimmed.isEmpty {
+            showHistoryView = false
+            selectedSeriesKey = nil
+        }
         searchDebounceTask?.cancel()
         if trimmed.isEmpty {
             searchDisposable.set(nil)
@@ -232,6 +342,10 @@ public final class CinemaChannelViewModel: ObservableObject {
             rebuildCatalogs()
             return
         }
+        showHistoryView = false
+        selectedSeriesKey = nil
+        CinemaPreferencesStore.shared.addSearchHistory(trimmed)
+        reloadHistoryFromStore()
         runServerSearch(query: trimmed, reset: true)
     }
 
@@ -265,6 +379,19 @@ public final class CinemaChannelViewModel: ObservableObject {
         guard let message = messagesByKey[targetVersion.record.uniqueKey] else { return }
         activePlaybackSeriesKey = series.seriesKey
         activePlaybackEpisodeId = episode.id
+        CinemaPreferencesStore.shared.recordWatchHistory(CinemaWatchHistoryEntry(
+            accountId: accountId,
+            peerId: targetVersion.record.peerId,
+            messageId: targetVersion.record.messageId,
+            namespace: targetVersion.record.namespace,
+            seriesKey: series.seriesKey,
+            seriesTitle: series.displayTitle,
+            episodeLabel: episode.episodeLabel,
+            duration: targetVersion.record.duration,
+            position: targetVersion.record.playbackPosition ?? 0,
+            watchedAt: Date()
+        ))
+        reloadHistoryFromStore()
         CinemaUIHooks.shared.showVideoMessage(context, message, peerId)
     }
 
@@ -459,9 +586,19 @@ public final class CinemaChannelViewModel: ObservableObject {
                     )
                     changed = true
                 }
+                if let pos {
+                    CinemaPreferencesStore.shared.updateWatchHistoryPosition(
+                        accountId: self.accountId,
+                        peerId: msgId.peerId.toInt64(),
+                        namespace: msgId.namespace,
+                        messageId: msgId.id,
+                        position: pos
+                    )
+                }
             }
             if changed {
                 self.rebuildCatalogs()
+                self.reloadHistoryFromStore()
             }
         })
     }
@@ -540,6 +677,10 @@ public final class CinemaChannelViewModel: ObservableObject {
             self.serverSearchHasMore = !result.completed
             self.isSearchingServer = false
             self.ingestMessages(videoMessages, intoSearchBucket: true)
+            if !videoMessages.isEmpty {
+                CinemaPreferencesStore.shared.addSearchHistory(query)
+                self.reloadHistoryFromStore()
+            }
             self.rebuildCatalogs()
             self.scheduleBackgroundScraping()
         }))

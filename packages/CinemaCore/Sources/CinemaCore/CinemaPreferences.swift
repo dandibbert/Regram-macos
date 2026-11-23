@@ -19,6 +19,53 @@ public enum CinemaFilterKind: String, Codable, CaseIterable, Sendable {
     case cached
 }
 
+public struct CinemaWatchHistoryEntry: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { "\(accountId):\(peerId):\(namespace):\(messageId)" }
+    public let accountId: Int64
+    public let peerId: Int64
+    public let messageId: Int32
+    public let namespace: Int32
+    public let seriesKey: String
+    public let seriesTitle: String
+    public let episodeLabel: String
+    public let duration: Double
+    public var position: Double
+    public var watchedAt: Date
+
+    public init(
+        accountId: Int64,
+        peerId: Int64,
+        messageId: Int32,
+        namespace: Int32 = 0,
+        seriesKey: String,
+        seriesTitle: String,
+        episodeLabel: String,
+        duration: Double,
+        position: Double = 0,
+        watchedAt: Date = Date()
+    ) {
+        self.accountId = accountId
+        self.peerId = peerId
+        self.messageId = messageId
+        self.namespace = namespace
+        self.seriesKey = seriesKey
+        self.seriesTitle = seriesTitle
+        self.episodeLabel = episodeLabel
+        self.duration = duration
+        self.position = position
+        self.watchedAt = watchedAt
+    }
+
+    public var recordUniqueKey: String {
+        return "\(peerId):\(namespace):\(messageId)"
+    }
+
+    public var progress: Double {
+        guard duration > 1 else { return 0 }
+        return max(0, min(1, position / duration))
+    }
+}
+
 public struct CinemaPreferences: Codable, Equatable, Sendable {
     public var cinemaChannelKeys: Set<String>
     public var scrapingEnabled: Bool
@@ -27,6 +74,8 @@ public struct CinemaPreferences: Codable, Equatable, Sendable {
     public var autoPlayNextEpisode: Bool
     public var sortOrder: CinemaSortOrder
     public var customQueryOverrides: [String: String]
+    public var searchHistory: [String]
+    public var watchHistory: [CinemaWatchHistoryEntry]
 
     public init(
         cinemaChannelKeys: Set<String> = [],
@@ -35,7 +84,9 @@ public struct CinemaPreferences: Codable, Equatable, Sendable {
         posterAspect: CinemaPosterAspect = .poster,
         autoPlayNextEpisode: Bool = true,
         sortOrder: CinemaSortOrder = .latest,
-        customQueryOverrides: [String: String] = [:]
+        customQueryOverrides: [String: String] = [:],
+        searchHistory: [String] = [],
+        watchHistory: [CinemaWatchHistoryEntry] = []
     ) {
         self.cinemaChannelKeys = cinemaChannelKeys
         self.scrapingEnabled = scrapingEnabled
@@ -44,6 +95,33 @@ public struct CinemaPreferences: Codable, Equatable, Sendable {
         self.autoPlayNextEpisode = autoPlayNextEpisode
         self.sortOrder = sortOrder
         self.customQueryOverrides = customQueryOverrides
+        self.searchHistory = searchHistory
+        self.watchHistory = watchHistory
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case cinemaChannelKeys
+        case scrapingEnabled
+        case tmdbAPIKey
+        case posterAspect
+        case autoPlayNextEpisode
+        case sortOrder
+        case customQueryOverrides
+        case searchHistory
+        case watchHistory
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.cinemaChannelKeys = try c.decodeIfPresent(Set<String>.self, forKey: .cinemaChannelKeys) ?? []
+        self.scrapingEnabled = try c.decodeIfPresent(Bool.self, forKey: .scrapingEnabled) ?? true
+        self.tmdbAPIKey = try c.decodeIfPresent(String.self, forKey: .tmdbAPIKey) ?? ""
+        self.posterAspect = try c.decodeIfPresent(CinemaPosterAspect.self, forKey: .posterAspect) ?? .poster
+        self.autoPlayNextEpisode = try c.decodeIfPresent(Bool.self, forKey: .autoPlayNextEpisode) ?? true
+        self.sortOrder = try c.decodeIfPresent(CinemaSortOrder.self, forKey: .sortOrder) ?? .latest
+        self.customQueryOverrides = try c.decodeIfPresent([String: String].self, forKey: .customQueryOverrides) ?? [:]
+        self.searchHistory = try c.decodeIfPresent([String].self, forKey: .searchHistory) ?? []
+        self.watchHistory = try c.decodeIfPresent([CinemaWatchHistoryEntry].self, forKey: .watchHistory) ?? []
     }
 
     public static func channelKey(accountId: Int64, peerId: Int64) -> String {
@@ -134,5 +212,64 @@ public final class CinemaPreferencesStore {
                 prefs.customQueryOverrides[seriesKey] = trimmed
             }
         }
+    }
+
+    public func addSearchHistory(_ query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        update { prefs in
+            prefs.searchHistory.removeAll { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
+            prefs.searchHistory.insert(trimmed, at: 0)
+            if prefs.searchHistory.count > 16 {
+                prefs.searchHistory = Array(prefs.searchHistory.prefix(16))
+            }
+        }
+    }
+
+    public func removeSearchHistory(_ query: String) {
+        update { prefs in
+            prefs.searchHistory.removeAll { $0 == query }
+        }
+    }
+
+    public func clearSearchHistory() {
+        update { prefs in
+            prefs.searchHistory.removeAll()
+        }
+    }
+
+    public func recordWatchHistory(_ entry: CinemaWatchHistoryEntry) {
+        update { prefs in
+            prefs.watchHistory.removeAll { $0.id == entry.id }
+            prefs.watchHistory.insert(entry, at: 0)
+            if prefs.watchHistory.count > 80 {
+                prefs.watchHistory = Array(prefs.watchHistory.prefix(80))
+            }
+        }
+    }
+
+    public func updateWatchHistoryPosition(accountId: Int64, peerId: Int64, namespace: Int32, messageId: Int32, position: Double) {
+        let targetId = "\(accountId):\(peerId):\(namespace):\(messageId)"
+        update { prefs in
+            if let idx = prefs.watchHistory.firstIndex(where: { $0.id == targetId }) {
+                prefs.watchHistory[idx].position = position
+            }
+        }
+    }
+
+    public func removeWatchHistory(id: String) {
+        update { prefs in
+            prefs.watchHistory.removeAll { $0.id == id }
+        }
+    }
+
+    public func clearWatchHistory(accountId: Int64, peerId: Int64) {
+        update { prefs in
+            prefs.watchHistory.removeAll { $0.accountId == accountId && $0.peerId == peerId }
+        }
+    }
+
+    public func watchHistory(accountId: Int64, peerId: Int64) -> [CinemaWatchHistoryEntry] {
+        return preferences.watchHistory.filter { $0.accountId == accountId && $0.peerId == peerId }
     }
 }
