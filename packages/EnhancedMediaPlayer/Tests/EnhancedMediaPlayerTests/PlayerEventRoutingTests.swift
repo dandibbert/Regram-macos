@@ -10,6 +10,7 @@ private final class EventWindow: NSWindow {
 
 private final class EventTarget: PlayerCommandTarget {
     let playerView = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 450))
+    var playerAuxiliaryWindow: NSWindow?
     var playerSnapshot = PlayerSnapshot(position: 10, duration: 100, volume: 0.5, rate: 1, playing: true)
     var playerPresentation = PlayerPresentation.gallery
     var playerInputAllowed = true
@@ -141,6 +142,29 @@ final class PlayerEventRoutingTests: XCTestCase {
     func testReboundActionConsumesExactlyOnce() throws {
         store.update { $0.shortcuts[PlayerAction.playPause.rawValue] = PlayerShortcut(40, PlayerShortcut.option) }
         XCTAssertNil(input.handle(try key(40, flags: .option)))
+        XCTAssertEqual(target.actions, [.playPause])
+    }
+
+    func testAuxiliaryExternalControlsWindowRoutesKeyboardShortcuts() throws {
+        let aux = EventWindow(contentRect: NSRect(x: 0, y: 0, width: 510, height: 94), styleMask: [.borderless], backing: .buffered, defer: false)
+        aux.isReleasedWhenClosed = false
+        aux.orderFront(nil)
+        defer { aux.keyState = false; aux.close() }
+        window.keyState = false
+        target.playerAuxiliaryWindow = aux
+        let auxKey = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: aux.windowNumber,
+            context: nil,
+            characters: "",
+            charactersIgnoringModifiers: "",
+            isARepeat: false,
+            keyCode: 49
+        ))
+        XCTAssertNil(input.handle(auxKey))
         XCTAssertEqual(target.actions, [.playPause])
     }
 }

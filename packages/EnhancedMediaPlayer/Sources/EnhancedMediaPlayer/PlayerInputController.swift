@@ -21,6 +21,7 @@ public struct PlayerSnapshot {
 
 public protocol PlayerCommandTarget: AnyObject {
     var playerView: NSView { get }
+    var playerAuxiliaryWindow: NSWindow? { get }
     var playerSnapshot: PlayerSnapshot { get }
     var playerPresentation: PlayerPresentation { get }
     var playerInputAllowed: Bool { get }
@@ -35,6 +36,7 @@ public protocol PlayerCommandTarget: AnyObject {
 }
 
 public extension PlayerCommandTarget {
+    var playerAuxiliaryWindow: NSWindow? { nil }
     var playerKeyboardAllowed: Bool { playerInputAllowed }
     func playerPreviewSeek(to timestamp: Double) {}
 }
@@ -48,7 +50,6 @@ public final class PlayerInputController: NSObject {
     private var hud: PlayerHUD?
     private var seek = PlayerSeekPipeline()
     private var seekWork: DispatchWorkItem?
-    private var hideWork: DispatchWorkItem?
     private var originalRate: Double?
     private var heldKey: UInt16?
     private var rememberedVolume: Double = 0.8
@@ -72,7 +73,8 @@ public final class PlayerInputController: NSObject {
             object: nil,
             queue: .main
         ) { [weak self] notification in
-            if let window = notification.object as? NSWindow, window === self?.target?.playerView.window {
+            if let window = notification.object as? NSWindow,
+               window === self?.target?.playerView.window || window === self?.target?.playerAuxiliaryWindow {
                 self?.endTemporarySpeed()
             }
         })
@@ -92,7 +94,6 @@ public final class PlayerInputController: NSObject {
         if let monitor = monitor { NSEvent.removeMonitor(monitor) }
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         seekWork?.cancel()
-        hideWork?.cancel()
     }
 
     public func activate() {
@@ -117,8 +118,6 @@ public final class PlayerInputController: NSObject {
         seekWork?.cancel()
         seekWork = nil
         seek.reset()
-        hideWork?.cancel()
-        hideWork = nil
         hud?.hide()
     }
 
@@ -284,17 +283,25 @@ public final class PlayerInputController: NSObject {
     private func eligible(_ event: NSEvent) -> Bool {
         guard let target = target,
               target.playerKeyboardAllowed,
-              let window = target.playerView.window,
-              event.window === window,
-              window.isVisible,
-              !target.playerView.isHiddenOrHasHiddenAncestor,
-              window.attachedSheet == nil,
+              let eventWindow = event.window else {
+            return false
+        }
+        let mainWindow = target.playerView.window
+        let auxWindow = target.playerAuxiliaryWindow
+        let matchesMain = eventWindow === mainWindow
+        let matchesAux = auxWindow != nil && eventWindow === auxWindow
+        guard matchesMain || matchesAux,
+              eventWindow.isVisible,
+              eventWindow.attachedSheet == nil,
               NSApp.modalWindow == nil else {
             return false
         }
+        if matchesMain, target.playerView.isHiddenOrHasHiddenAncestor {
+            return false
+        }
         if event.type == .keyDown {
-            guard window.isKeyWindow else { return false }
-            if window.firstResponder is NSTextView || window.firstResponder is NSTextField { return false }
+            guard eventWindow.isKeyWindow else { return false }
+            if eventWindow.firstResponder is NSTextView || eventWindow.firstResponder is NSTextField { return false }
         }
         return true
     }
@@ -333,18 +340,9 @@ public final class PlayerInputController: NSObject {
         }
         if event.type == .mouseMoved, target.playerPresentation != .gallery {
             target.playerShowControls(true)
-            hideWork?.cancel()
-            let work = DispatchWorkItem { [weak self] in
-                guard let self = self,
-                      let target = self.target,
-                      target.playerInputAllowed,
-                      target.playerSnapshot.playing else { return }
-                target.playerShowControls(false)
-            }
-            hideWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + store.preferences.controlsHideDelay, execute: work)
+            return event
         }
-        guard target.playerInputAllowed else { return event }
+        guard target.playerInputAllowed, event.window === target.playerView.window else { return event }
         let point = target.playerView.convert(event.locationInWindow, from: nil)
         guard target.playerView.bounds.contains(point), target.playerCanHandleMouse(at: point) else { return event }
         if event.type == .leftMouseUp,

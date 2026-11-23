@@ -118,6 +118,8 @@ public struct PlayerPreferences: Codable, Equatable {
     public var miniAllSpaces = true
     public var detachedAllSpaces = false
     public var snapToCorners = true
+    public var detachedExternalControls = false
+    public var keepExternalControlsVisible = false
     public var controlsHideDelay: Double = 2.5
     public var shortcuts: [String: PlayerShortcut] = defaultShortcuts
 

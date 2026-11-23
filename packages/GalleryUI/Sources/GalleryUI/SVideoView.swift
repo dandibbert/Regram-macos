@@ -906,6 +906,7 @@ private final class SVideoControlsView : Control {
     private let currentTimeView: TextView = TextView()
     
     private var controlMovePosition: NSPoint? = nil
+    var onDragBegan: ((NSPoint, NSPoint) -> Bool)?
     
     
     public required init(frame frameRect: NSRect) {
@@ -1031,10 +1032,24 @@ private final class SVideoControlsView : Control {
         }
                 
         set(handler: { [weak self] control in
-            guard let window = control.window, let superview = control.superview else {
+            guard let self = self, let window = control.window else {
                 return
             }
-            self?.controlMovePosition = superview.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            let localPoint = self.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            let progressHitRect = NSMakeRect(self.progress.frame.minX, self.progress.frame.minY - 5, self.progress.frame.width, self.progress.frame.height + 10)
+            if NSPointInRect(localPoint, progressHitRect) {
+                self.controlMovePosition = nil
+                return
+            }
+            let screenOrigin = window.convertToScreen(control.convert(control.bounds, to: nil)).origin
+            if self.onDragBegan?(screenOrigin, NSEvent.mouseLocation) == true {
+                self.controlMovePosition = nil
+                return
+            }
+            guard let superview = control.superview else {
+                return
+            }
+            self.controlMovePosition = superview.convert(window.mouseLocationOutsideOfEventStream, from: nil)
         }, for: .Down)
         
        
@@ -1261,6 +1276,70 @@ public class SVideoView: NSView {
     var enhancedIsFloating: (() -> Bool)?
     var enhancedIsPinned: (() -> Bool)?
     var enhancedMenuOpened: (() -> Void)?
+    var enhancedMenuClosed: (() -> Void)?
+    var enhancedIsExternalControls: (() -> Bool)?
+    var enhancedToggleExternalControls: (() -> Void)?
+    var enhancedSetExternalControlsHidden: ((Bool, Bool) -> Void)?
+    var enhancedControlDragBegan: ((NSPoint, NSPoint) -> Bool)? {
+        get { controls.onDragBegan }
+        set { controls.onDragBegan = newValue }
+    }
+
+    var enhancedIsControlsExternal: Bool {
+        return controls.superview != nil && controls.superview !== self
+    }
+
+    var enhancedControlsSize: NSSize {
+        let width: CGFloat = min(max(380, bounds.width - 10), 510)
+        let height: CGFloat = isControlsLimited ? 46 : 94
+        return NSSize(width: width, height: height)
+    }
+
+    var enhancedCurrentControlsSize: NSSize {
+        return controls.frame.size
+    }
+
+    func enhancedDetachControlsView(size: NSSize) -> NSView {
+        controls.removeFromSuperview()
+        controls.isHidden = false
+        controls.layer?.removeAnimation(forKey: "opacity")
+        controls.layer?.opacity = 1
+        controlsStyle = controlsStyle
+            .withUpdatedPip(false)
+            .withUpdatedFullScreen(false)
+            .withUpdatedStyle(compact: false)
+            .withUpdatedHideRewind(hideRewind: false)
+        controls.frame = NSRect(origin: .zero, size: size)
+        controls.updateLayout(size: size, transition: .immediate)
+        return controls
+    }
+
+    func enhancedReattachControlsView() {
+        if controls.superview !== self {
+            controls.removeFromSuperview()
+            if pipControls == nil {
+                addSubview(controls)
+            }
+        }
+        controls.isHidden = false
+        controls.layer?.removeAnimation(forKey: "opacity")
+        controls.layer?.opacity = 1
+        updateLayout(size: bounds.size, transition: .immediate)
+    }
+
+    func enhancedSetInternalControlsOrigin(_ screenOrigin: NSPoint) {
+        guard !enhancedIsControlsExternal, let window = window else { return }
+        let windowPoint = window.convertPoint(fromScreen: screenOrigin)
+        let localBottomLeft = convert(windowPoint, from: nil)
+        let y = isFlipped ? localBottomLeft.y - controls.frame.height : localBottomLeft.y
+        let maxX = max(2, bounds.width - controls.frame.width - 2)
+        let maxY = max(2, bounds.height - controls.frame.height - 2)
+        let clamped = NSPoint(
+            x: min(maxX, max(2, localBottomLeft.x)),
+            y: min(maxY, max(2, y))
+        )
+        controls.setFrameOrigin(clamped)
+    }
 
     var enhancedPlaybackControlsAllowed: Bool { adMessageView == nil }
 
@@ -1288,7 +1367,7 @@ public class SVideoView: NSView {
             if items.contains(where: { !$0.isHiddenOrHasHiddenAncestor && $0.bounds.contains($0.convert(point, from: self)) }) {
                 return false
             }
-        } else if !controls.isHidden && controls.frame.contains(point) {
+        } else if !enhancedIsControlsExternal && !controls.isHidden && controls.frame.contains(point) {
             return false
         }
         return true
@@ -1532,9 +1611,11 @@ public class SVideoView: NSView {
         overlayPreview?.frame = playerVisualFrame
         frameStepOverlay?.frame = playerVisualFrame
 
-        self.controlsStyle = self.controlsStyle
-            .withUpdatedStyle(compact: size.width < 300)
-            .withUpdatedHideRewind(hideRewind: size.width < 400)
+        if !enhancedIsControlsExternal {
+            self.controlsStyle = self.controlsStyle
+                .withUpdatedStyle(compact: size.width < 300)
+                .withUpdatedHideRewind(hideRewind: size.width < 400)
+        }
 
         let controlsWidth = self.controlsStyle.isCompact ? 220 : min(size.width - 10, 510)
         let controlsHeight: CGFloat = self.isControlsLimited ? 46 : 94
@@ -1558,13 +1639,14 @@ public class SVideoView: NSView {
             offset += adMessageView.frame.height
         }
         
-        let controlsRect = CGRect(origin: NSMakePoint(floorToScreenPixels((size.width - controlsWidth) / 2), size.height - controlsHeight - 24 - offset), size: NSSize(width: controlsWidth, height: controlsHeight))
-
         let bufferingStatus = self.bufferingStatus
-        self.bufferingStatus = bufferingStatus // possibly triggers side effects?
+        self.bufferingStatus = bufferingStatus
 
-        transition.updateFrame(view: controls, frame: controlsRect)
-        controls.updateLayout(size: controls.frame.size, transition: transition)
+        if !enhancedIsControlsExternal {
+            let controlsRect = CGRect(origin: NSMakePoint(floorToScreenPixels((size.width - controlsWidth) / 2), size.height - controlsHeight - 24 - offset), size: NSSize(width: controlsWidth, height: controlsHeight))
+            transition.updateFrame(view: controls, frame: controlsRect)
+            controls.updateLayout(size: controls.frame.size, transition: transition)
+        }
 
 
         transition.updateFrame(view: bufferingIndicator, frame: bufferingIndicator.centerFrame())
@@ -1584,22 +1666,21 @@ public class SVideoView: NSView {
     }
     
     public func hideControls(_ hide: Bool, animated: Bool) {
-        
-        let hide = hide
-        
-        
-        if !hide {
-            controls.isHidden = false
-        }
         if hide {
             self.hideScrubblerPreviewIfNeeded(live: false)
         }
-        
-        controls._change(opacity: hide ? 0 : 1, animated: animated, duration: 0.2, timingFunction: .linear, completion: { [weak self] completed in
-            if completed {
-                self?.controls.isHidden = hide
+        if enhancedIsControlsExternal {
+            enhancedSetExternalControlsHidden?(hide, animated)
+        } else {
+            if !hide {
+                controls.isHidden = false
             }
-        })
+            controls._change(opacity: hide ? 0 : 1, animated: animated, duration: 0.2, timingFunction: .linear, completion: { [weak self] completed in
+                if completed {
+                    self?.controls.isHidden = hide
+                }
+            })
+        }
         if let controls = pipControls {
             if !hide {
                 controls.isHidden = false
@@ -1670,7 +1751,9 @@ public class SVideoView: NSView {
                 performSubviewRemoval(view, animated: animated)
                 self.pipControls = nil
             }
-            self.addSubview(self.controls)
+            if !enhancedIsControlsExternal {
+                self.addSubview(self.controls)
+            }
         }
     }
     
@@ -1698,8 +1781,16 @@ public class SVideoView: NSView {
     
     
     public var insideControls: Bool {
-        guard let window = window else {return false}
-        let point = self.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        let screenPoint = NSEvent.mouseLocation
+        if enhancedIsControlsExternal {
+            if let controlsWindow = controls.window, controlsWindow.isVisible, !controlsWindow.ignoresMouseEvents {
+                return NSPointInRect(screenPoint, controlsWindow.frame)
+            }
+            return false
+        }
+        guard let window = window, window.isVisible else { return false }
+        guard NSPointInRect(screenPoint, window.frame) else { return false }
+        let point = self.convert(window.convertPoint(fromScreen: screenPoint), from: nil)
         if pipControls != nil {
             return !enhancedCanHandleMouse(at: point)
         }
@@ -1824,7 +1915,8 @@ public class SVideoView: NSView {
         }, for: .Click)
         
         controls.menuItems.contextMenu = { [weak self] in
-            let nativeMenu = self?.window != nil && !(self?.window is Window)
+            let hostWindow = self?.controls.window ?? self?.window
+            let nativeMenu = hostWindow != nil && !(hostWindow is Window)
             let menu = ContextMenu(presentation: .current(darkPalette), isLegacy: nativeMenu)
             let currentRate = self?.status?.baseRate ?? FastSettings.playingVideoRate
             
@@ -1834,6 +1926,7 @@ public class SVideoView: NSView {
             }
             menu.onClose = {
                 self?.isInMenu = false
+                self?.enhancedMenuClosed?()
             }
             menu.delegate = menu
             
@@ -1881,6 +1974,18 @@ public class SVideoView: NSView {
             }
 
             menu.addItem(ContextSeparatorItem())
+            if self?.enhancedIsFloating?() == true && self?.pipControls == nil {
+                let isExternal = self?.enhancedIsExternalControls?() == true
+                let title = isExternal
+                    ? playerText("将控制条收回窗口内", "Dock controls inside window")
+                    : playerText("将控制条移到窗口外", "Float controls outside window")
+                menu.addItem(ContextMenuItem(title, handler: { [weak self, weak menu] in
+                    menu?.cancelTracking()
+                    AppMenu.closeAll()
+                    self?.isInMenu = false
+                    DispatchQueue.main.async { self?.enhancedToggleExternalControls?() }
+                }))
+            }
             for action in [PlayerAction.detach, .pictureInPicture, .pin, .settings] {
                 let titles: [PlayerAction: String] = [
                     .detach: playerText("独立播放器", "Detached player"),
@@ -1957,12 +2062,15 @@ public class SVideoView: NSView {
     
     public func setCurrentScrubblingState(_ state: MediaPlayerFramePreviewResult?, live: Bool) {
         self.currentPreviewState = state
-        guard let window = self.window, let status = self.status, !self.controls.isHidden else {
+        let controlsHidden = enhancedIsControlsExternal
+            ? (self.controls.window?.ignoresMouseEvents ?? true)
+            : self.controls.isHidden
+        guard let controlsWindow = self.controls.window ?? self.window, let status = self.status, !controlsHidden else {
             self.previewView?.removeFromSuperview()
             self.previewView = nil
             return
         }
-        let point = self.controls.progress.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        let point = self.controls.progress.convert(controlsWindow.mouseLocationOutsideOfEventStream, from: nil)
         
         if let state = currentPreviewState {
             switch state {
@@ -1982,13 +2090,20 @@ public class SVideoView: NSView {
             return
         }
         
+        let progressWidth = max(1, self.controls.progress.frame.width)
+        let progressPoint = NSMakePoint(max(0, min(point.x, progressWidth)), 0)
+        if enhancedIsControlsExternal {
+            let fraction = progressPoint.x / progressWidth
+            let x = max(10, min(frame.width - previewView.frame.width - 10, fraction * frame.width - previewView.frame.width / 2))
+            let y = max(10, frame.height - previewView.frame.height - 16)
+            previewView.setFrameOrigin(NSMakePoint(x, y))
+        } else {
+            let converted = self.convert(progressPoint, from: self.controls.progress)
+            previewView.setFrameOrigin(NSMakePoint(max(10, min(frame.width - previewView.frame.width - 10, converted.x - previewView.frame.width / 2)), self.controls.frame.minY - previewView.frame.height - 10))
+        }
         
-        let progressPoint = NSMakePoint(max(0, min(point.x, self.controls.progress.frame.width)), 0)
-        let converted = self.convert(progressPoint, from: self.controls.progress)
-        previewView.setFrameOrigin(NSMakePoint(max(10, min(frame.width - previewView.frame.width - 10, converted.x - previewView.frame.width / 2)), self.controls.frame.minY - previewView.frame.height - 10))
         
-        
-        let currentTime = Int(round(progressPoint.x / self.controls.progress.frame.width * CGFloat(status.duration)))
+        let currentTime = Int(round(progressPoint.x / progressWidth * CGFloat(status.duration)))
         
         
         let duration = String.durationTransformed(elapsed: currentTime)

@@ -28,6 +28,43 @@ private final class EnhancedMiniPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+private final class TrackingContainerView: View {
+    var onMouseEntered: (() -> Void)?
+    var onMouseExited: (() -> Void)?
+    var onMouseMoved: (() -> Void)?
+    private var trackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        onMouseEntered?()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        onMouseExited?()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        onMouseMoved?()
+    }
+}
+
 private final class FloatingVideoSession: NSObject, NSWindowDelegate {
     let control: SVideoController
     let item: MGalleryItem
@@ -37,6 +74,9 @@ private final class FloatingVideoSession: NSObject, NSWindowDelegate {
     private let type: GalleryAppearType
     private let sourceOrigin: NSPoint
     private var window: NSWindow?
+    private var externalControlsWindow: Window?
+    private var wasExternalBeforeFullscreen = false
+    private var dragMonitor: Any?
     private(set) var presentation: PlayerPresentation
     var forcePaused = false
     private var transitioning = false
@@ -53,6 +93,11 @@ private final class FloatingVideoSession: NSObject, NSWindowDelegate {
     private var lastPreferences: PlayerPreferences
     private(set) var pinned: Bool
     var isFullscreen: Bool { window?.styleMask.contains(.fullScreen) == true }
+    var auxiliaryWindow: NSWindow? { externalControlsWindow }
+    var hasExternalControls: Bool { externalControlsWindow != nil }
+
+    private var frameKey: String { "EnhancedMediaPlayer.window.\(presentation.rawValue).v1" }
+    private let externalOffsetKey = "EnhancedMediaPlayer.externalControlsOffset.v1"
 
     init(control: SVideoController, item: MGalleryItem, viewer: GalleryViewer, origin: NSPoint,
          delegate: InteractionContentViewProtocol?, interactions: (any GalleryContentInteractions)?, type: GalleryAppearType) {
@@ -81,6 +126,20 @@ private final class FloatingVideoSession: NSObject, NSWindowDelegate {
             let p = PlayerSettingsStore.shared.preferences
             if self.presentation == .mini ? p.miniOnTop != self.lastPreferences.miniOnTop : p.detachedOnTop != self.lastPreferences.detachedOnTop {
                 self.pinned = self.presentation == .mini ? p.miniOnTop : p.detachedOnTop
+            }
+            if self.presentation == .detached && !self.isFullscreen && p.detachedExternalControls != self.lastPreferences.detachedExternalControls {
+                if p.detachedExternalControls {
+                    self.attachExternalControls(at: self.defaultExternalControlsOrigin())
+                } else {
+                    self.dockExternalControls()
+                }
+            }
+            if p.keepExternalControlsVisible != self.lastPreferences.keepExternalControlsVisible {
+                if p.keepExternalControlsVisible {
+                    self.control.enhancedCancelControlsHide()
+                } else {
+                    self.control.enhancedScheduleControlsHide(after: p.controlsHideDelay)
+                }
             }
             self.lastPreferences = p
             self.applyWindowPolicy()
@@ -142,8 +201,212 @@ private final class FloatingVideoSession: NSObject, NSWindowDelegate {
         return NSRect(origin: origin, size: NSSize(width: finalWidth, height: height))
     }
 
+    private func handlePointerActivity() {
+        control.playerShowControls(true)
+    }
+
+    private func handlePointerExited() {
+        guard dragMonitor == nil else { return }
+        let mouse = NSEvent.mouseLocation
+        let inPlayer = window.map { $0.isVisible && NSPointInRect(mouse, $0.frame) } ?? false
+        let inExternal = externalControlsWindow.map { $0.isVisible && !$0.ignoresMouseEvents && NSPointInRect(mouse, $0.frame) } ?? false
+        if inExternal {
+            control.enhancedCancelControlsHide()
+        } else if inPlayer {
+            control.playerShowControls(true)
+        } else {
+            control.enhancedScheduleControlsHide(after: externalControlsWindow != nil ? 0.4 : 0.3)
+        }
+    }
+
+    private func defaultExternalControlsOrigin() -> NSPoint {
+        let size = control.genericView.enhancedControlsSize
+        guard let player = window else { return NSPoint(x: 100, y: 100) }
+        let visible = (player.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        if let stored = UserDefaults.standard.string(forKey: externalOffsetKey) {
+            let offset = NSPointFromString(stored)
+            if offset.x.isFinite && offset.y.isFinite {
+                let candidate = NSPoint(
+                    x: player.frame.midX + offset.x - size.width / 2,
+                    y: player.frame.minY + offset.y
+                )
+                return clampedExternalOrigin(candidate, size: size, visible: visible)
+            }
+        }
+        let belowY = player.frame.minY - size.height - 12
+        let y = belowY >= visible.minY ? belowY : min(visible.maxY - size.height, player.frame.maxY + 12)
+        let x = player.frame.midX - size.width / 2
+        return clampedExternalOrigin(NSPoint(x: x, y: y), size: size, visible: visible)
+    }
+
+    private func clampedExternalOrigin(_ origin: NSPoint, size: NSSize, visible: NSRect) -> NSPoint {
+        return NSPoint(
+            x: max(visible.minX, min(origin.x, visible.maxX - size.width)),
+            y: max(visible.minY, min(origin.y, visible.maxY - size.height))
+        )
+    }
+
+    private func saveExternalOffset() {
+        guard let ext = externalControlsWindow, let player = window else { return }
+        let offset = NSPoint(x: ext.frame.midX - player.frame.midX, y: ext.frame.minY - player.frame.minY)
+        UserDefaults.standard.set(NSStringFromPoint(offset), forKey: externalOffsetKey)
+    }
+
+    private func attachExternalControls(at screenOrigin: NSPoint) {
+        guard presentation == .detached, !isFullscreen, let player = window else { return }
+        if let existing = externalControlsWindow {
+            existing.setFrameOrigin(screenOrigin)
+            setExternalControlsHidden(false, animated: false)
+            return
+        }
+        let size = control.genericView.enhancedControlsSize
+        let rect = NSRect(origin: screenOrigin, size: size)
+        let panel = Window(
+            contentRect: rect,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        panel.name = "enhanced-video-controls"
+        panel.isReleasedWhenClosed = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.acceptsMouseMovedEvents = true
+        if #available(macOS 10.14, *) {
+            panel.appearance = NSAppearance(named: .darkAqua)
+        }
+        let container = TrackingContainerView(frame: NSRect(origin: .zero, size: size))
+        container.backgroundColor = .clear
+        container.onMouseEntered = { [weak self] in self?.control.enhancedCancelControlsHide() }
+        container.onMouseMoved = { [weak self] in self?.control.enhancedCancelControlsHide() }
+        container.onMouseExited = { [weak self] in self?.handlePointerExited() }
+        let controlsView = control.genericView.enhancedDetachControlsView(size: size)
+        controlsView.frame = container.bounds
+        container.addSubview(controlsView)
+        panel.contentView = container
+        panel.set(mouseHandler: { [weak self] event -> KeyHandlerResult in
+            guard let self = self else { return .rejected }
+            return self.control.genericView.enhancedFinishControlDrag(with: event) ? .invoked : .rejected
+        }, with: self, for: .leftMouseUp, priority: .modal)
+        externalControlsWindow = panel
+        player.addChildWindow(panel, ordered: .above)
+        applyWindowPolicy()
+        panel.alphaValue = 1
+        panel.ignoresMouseEvents = false
+        panel.orderFront(nil)
+    }
+
+    private func dockExternalControls() {
+        guard let panel = externalControlsWindow else { return }
+        window?.removeChildWindow(panel)
+        panel.removeAllHandlers(for: self)
+        control.genericView.enhancedReattachControlsView()
+        panel.close()
+        externalControlsWindow = nil
+    }
+
+    func toggleExternalControls() {
+        guard presentation == .detached, !isFullscreen else { return }
+        if externalControlsWindow != nil {
+            dockExternalControls()
+            control.enhancedInput?.show(playerText("控制条已收回窗口内", "Controls docked inside window"))
+        } else {
+            attachExternalControls(at: defaultExternalControlsOrigin())
+            saveExternalOffset()
+            control.enhancedInput?.show(playerText("控制条已移到窗口外", "Controls floating outside window"))
+        }
+        control.playerShowControls(true)
+    }
+
+    private func setExternalControlsHidden(_ hide: Bool, animated: Bool) {
+        guard let panel = externalControlsWindow else { return }
+        let effectiveHide = hide && !PlayerSettingsStore.shared.preferences.keepExternalControlsVisible && dragMonitor == nil
+        panel.ignoresMouseEvents = effectiveHide
+        let targetAlpha: CGFloat = effectiveHide ? 0 : 1
+        if animated {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.2
+                panel.animator().alphaValue = targetAlpha
+            }
+        } else {
+            panel.alphaValue = targetAlpha
+        }
+    }
+
+    private func stopControlsDrag() {
+        if let monitor = dragMonitor {
+            NSEvent.removeMonitor(monitor)
+            dragMonitor = nil
+        }
+    }
+
+    private func beginControlsDrag(controlsScreenOrigin: NSPoint, mouseScreen: NSPoint) -> Bool {
+        guard presentation == .detached, !isFullscreen, window != nil else { return false }
+        stopControlsDrag()
+        control.enhancedCancelControlsHide()
+        var startOrigin = controlsScreenOrigin
+        let startMouse = mouseScreen
+        var currentSize = externalControlsWindow?.frame.size ?? control.genericView.enhancedCurrentControlsSize
+        dragMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
+            guard let self = self, let player = self.window else { return event }
+            let currentMouse = NSEvent.mouseLocation
+            var candidateOrigin = NSPoint(
+                x: startOrigin.x + (currentMouse.x - startMouse.x),
+                y: startOrigin.y + (currentMouse.y - startMouse.y)
+            )
+            let candidateRect = NSRect(origin: candidateOrigin, size: currentSize)
+            if event.type == .leftMouseDragged {
+                if let ext = self.externalControlsWindow {
+                    ext.setFrameOrigin(candidateOrigin)
+                } else {
+                    let pFrame = player.frame
+                    let crossedOutside = candidateRect.minX < pFrame.minX - 10
+                        || candidateRect.maxX > pFrame.maxX + 10
+                        || candidateRect.minY < pFrame.minY - 10
+                        || candidateRect.maxY > pFrame.maxY + 10
+                    if crossedOutside {
+                        let nextSize = self.control.genericView.enhancedControlsSize
+                        let dx = (nextSize.width - currentSize.width) / 2
+                        let dy = (nextSize.height - currentSize.height) / 2
+                        startOrigin.x -= dx
+                        startOrigin.y -= dy
+                        candidateOrigin.x -= dx
+                        candidateOrigin.y -= dy
+                        currentSize = nextSize
+                        self.attachExternalControls(at: candidateOrigin)
+                    } else {
+                        self.control.genericView.enhancedSetInternalControlsOrigin(candidateOrigin)
+                    }
+                }
+                return nil
+            }
+            if event.type == .leftMouseUp {
+                self.stopControlsDrag()
+                if let ext = self.externalControlsWindow {
+                    let center = NSPoint(x: ext.frame.midX, y: ext.frame.midY)
+                    if player.frame.contains(center) {
+                        self.dockExternalControls()
+                    } else {
+                        let screen = NSScreen.screens.first(where: { $0.visibleFrame.contains(center) }) ?? player.screen ?? NSScreen.main
+                        if let visible = screen?.visibleFrame {
+                            ext.setFrameOrigin(self.clampedExternalOrigin(ext.frame.origin, size: ext.frame.size, visible: visible))
+                        }
+                        self.saveExternalOffset()
+                    }
+                }
+                self.handlePointerExited()
+                return nil
+            }
+            return event
+        }
+        return true
+    }
+
     private func makeWindow() {
         isChangingWindow = true
+        stopControlsDrag()
+        dockExternalControls()
         let previousScreen = window?.screen
         control.enhancedInput?.deactivate()
         control.view.removeFromSuperview()
@@ -195,18 +458,27 @@ private final class FloatingVideoSession: NSObject, NSWindowDelegate {
         if #available(macOS 10.14, *) {
             next.appearance = NSAppearance(named: .darkAqua)
         }
-        let root = View(frame: NSRect(origin: .zero, size: size))
+        let root = TrackingContainerView(frame: NSRect(origin: .zero, size: size))
         root.wantsLayer = true
         root.layer?.backgroundColor = NSColor.black.cgColor
         if presentation == .mini {
             root.layer?.cornerRadius = 10
             root.layer?.masksToBounds = true
         }
+        root.onMouseEntered = { [weak self] in self?.handlePointerActivity() }
+        root.onMouseMoved = { [weak self] in self?.handlePointerActivity() }
+        root.onMouseExited = { [weak self] in self?.handlePointerExited() }
         next.contentView = root
         control.view.frame = root.bounds
         control.view.autoresizingMask = [.width, .height]
         root.addSubview(control.view)
         window = next
+        control.genericView.enhancedControlDragBegan = { [weak self] origin, mouse in
+            return self?.beginControlsDrag(controlsScreenOrigin: origin, mouseScreen: mouse) ?? false
+        }
+        control.genericView.enhancedSetExternalControlsHidden = { [weak self] hide, animated in
+            self?.setExternalControlsHidden(hide, animated: animated)
+        }
         if PlayerSettingsStore.shared.preferences.rememberWindow,
            let stored = UserDefaults.standard.string(forKey: frameKey) {
             let saved = NSRectFromString(stored)
@@ -223,20 +495,28 @@ private final class FloatingVideoSession: NSObject, NSWindowDelegate {
         control.enhancedSetPresentation(presentation)
         control.view.frame = root.bounds
         control.genericView.updateLayout(size: root.bounds.size, transition: .immediate)
+        if presentation == .detached && PlayerSettingsStore.shared.preferences.detachedExternalControls {
+            attachExternalControls(at: defaultExternalControlsOrigin())
+        }
         control.playerShowControls(true)
         isChangingWindow = false
     }
 
-    private var frameKey: String { "EnhancedMediaPlayer.window.\(presentation.rawValue).v1" }
-
     private func applyWindowPolicy() {
         guard let window = window else { return }
         let p = PlayerSettingsStore.shared.preferences
-        window.level = isFullscreen ? .normal : (pinned ? .floating : .normal)
+        let targetLevel: NSWindow.Level = isFullscreen ? .normal : (pinned ? .floating : .normal)
+        window.level = targetLevel
         if !isFullscreen && !transitioning {
             let all = presentation == .mini ? p.miniAllSpaces : p.detachedAllSpaces
             window.collectionBehavior = presentation == .mini ? [.fullScreenAuxiliary] : [.fullScreenPrimary]
             if all { window.collectionBehavior.insert(.canJoinAllSpaces) }
+            if let ext = externalControlsWindow {
+                ext.level = targetLevel
+                var behavior: NSWindow.CollectionBehavior = [.fullScreenAuxiliary]
+                if all { behavior.insert(.canJoinAllSpaces) }
+                ext.collectionBehavior = behavior
+            }
         }
     }
 
@@ -268,6 +548,8 @@ private final class FloatingVideoSession: NSObject, NSWindowDelegate {
         guard !transitioning else { return }
         if presentation == .mini { changePresentation(.detached) }
         guard let window = window else { return }
+        wasExternalBeforeFullscreen = externalControlsWindow != nil
+        dockExternalControls()
         window.level = .normal
         if !isFullscreen { window.collectionBehavior = [.fullScreenPrimary] }
         transitioning = true
@@ -299,6 +581,10 @@ private final class FloatingVideoSession: NSObject, NSWindowDelegate {
     }
 
     private func releaseWindow() {
+        stopControlsDrag()
+        dockExternalControls()
+        control.genericView.enhancedControlDragBegan = nil
+        control.genericView.enhancedSetExternalControlsHidden = nil
         saveFrame()
         saveWork?.cancel()
         control.enhancedInput?.deactivate()
@@ -316,6 +602,10 @@ private final class FloatingVideoSession: NSObject, NSWindowDelegate {
 
     func windowWillEnterFullScreen(_ notification: Notification) {
         transitioning = true
+        if externalControlsWindow != nil {
+            wasExternalBeforeFullscreen = true
+            dockExternalControls()
+        }
         window?.level = .normal
     }
 
@@ -339,12 +629,20 @@ private final class FloatingVideoSession: NSObject, NSWindowDelegate {
         } else if let mode = pendingPresentation {
             pendingPresentation = nil
             changePresentation(mode)
+        } else if wasExternalBeforeFullscreen {
+            wasExternalBeforeFullscreen = false
+            attachExternalControls(at: defaultExternalControlsOrigin())
+            control.playerShowControls(true)
         }
     }
 
     func windowDidFailToEnterFullScreen(_ window: NSWindow) {
         transitioning = false
         applyWindowPolicy()
+        if wasExternalBeforeFullscreen {
+            wasExternalBeforeFullscreen = false
+            attachExternalControls(at: defaultExternalControlsOrigin())
+        }
     }
 
     func windowDidFailToExitFullScreen(_ window: NSWindow) {
@@ -390,6 +688,12 @@ private final class FloatingVideoSession: NSObject, NSWindowDelegate {
         frame.origin.x = max(visible.minX, min(frame.minX, visible.maxX - frame.width))
         frame.origin.y = max(visible.minY, min(frame.minY, visible.maxY - frame.height))
         window.setFrame(frame, display: true)
+        if let ext = externalControlsWindow {
+            let extScreen = NSScreen.screens.first(where: { $0.visibleFrame.contains(NSPoint(x: ext.frame.midX, y: ext.frame.midY)) }) ?? screen
+            if let extVisible = extScreen?.visibleFrame {
+                ext.setFrameOrigin(clampedExternalOrigin(ext.frame.origin, size: ext.frame.size, visible: extVisible))
+            }
+        }
     }
 
     private func snapIfNeeded() {
@@ -415,6 +719,7 @@ private final class FloatingVideoSession: NSObject, NSWindowDelegate {
     }
 
     deinit {
+        stopControlsDrag()
         messageDisposable.dispose()
         rotateDisposable.dispose()
         saveWork?.cancel()
@@ -429,6 +734,8 @@ private var floatingVideoSession: FloatingVideoSession?
 public var hasPictureInPicture: Bool { floatingVideoSession != nil }
 var enhancedFloatingIsPinned: Bool { floatingVideoSession?.pinned == true }
 var enhancedFloatingIsFullscreen: Bool { floatingVideoSession?.isFullscreen == true }
+var enhancedFloatingHasExternalControls: Bool { floatingVideoSession?.hasExternalControls == true }
+var enhancedFloatingAuxiliaryWindow: NSWindow? { floatingVideoSession?.auxiliaryWindow }
 
 public func showPipVideo(control: PictureInPictureControl, viewer: GalleryViewer, item: MGalleryItem, origin: NSPoint,
                          delegate: InteractionContentViewProtocol? = nil, contentInteractions: (any GalleryContentInteractions)? = nil, type: GalleryAppearType) {
@@ -457,6 +764,10 @@ func enhancedToggleFloatingFullscreen() {
 
 func enhancedToggleFloatingPin() {
     floatingVideoSession?.togglePin()
+}
+
+func enhancedToggleFloatingExternalControls() {
+    floatingVideoSession?.toggleExternalControls()
 }
 
 func enhancedFloatingUserInteracted() {

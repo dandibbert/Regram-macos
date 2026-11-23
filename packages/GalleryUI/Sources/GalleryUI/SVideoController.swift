@@ -233,16 +233,33 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
     }
     
     
-    private func updateIdleTimer() {
+    private func updateIdleTimer(after timeoutOverride: TimeInterval? = nil) {
         NSCursor.unhide()
-        hideOnIdleDisposable.set((Signal<NoValue, NoError>.complete() |> delay(PlayerSettingsStore.shared.preferences.controlsHideDelay, queue: Queue.mainQueue())).start(completed: { [weak self] in
-            guard let `self` = self else {return}
-            let hide = !self.genericView.isInMenu && !self.genericView.insideControls && !contextMenuOnScreen()
-            self.hideControls.set(hide)
-            if !self.pictureInPicture, hide {
+        let timeout = timeoutOverride ?? PlayerSettingsStore.shared.preferences.controlsHideDelay
+        hideOnIdleDisposable.set((Signal<NoValue, NoError>.complete() |> delay(timeout, queue: Queue.mainQueue())).start(completed: { [weak self] in
+            guard let self = self else { return }
+            if self.genericView.isInMenu || contextMenuOnScreen() || self.genericView.enhancedControlDragInProgress {
+                return
+            }
+            if self.genericView.insideControls {
+                self.updateIdleTimer(after: 0.45)
+                return
+            }
+            self.hideControls.set(true)
+            if !self.pictureInPicture || self.isFullscreen {
                 NSCursor.hide()
             }
         }))
+    }
+
+    func enhancedScheduleControlsHide(after timeout: TimeInterval) {
+        updateIdleTimer(after: timeout)
+    }
+
+    func enhancedCancelControlsHide() {
+        hideOnIdleDisposable.set(nil)
+        forceHiddenControls = false
+        hideControls.set(false)
     }
     
     private func updateControlVisibility(_ isMouseUpOrDown: Bool = false) {
@@ -298,13 +315,16 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
         }, with: self, for: .mouseMoved, priority: .modal)
         
         window.set(mouseHandler: { [weak self] (event) -> KeyHandlerResult in
-            if let window = self?.genericView.window, let contentView = window.contentView {
-                let point = contentView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-                if contentView.hitTest(point) != nil {
-                    self?.updateControlVisibility()
+            guard let self = self else { return .rejected }
+            if !self.pictureInPicture {
+                if let window = self.genericView.window, let contentView = window.contentView {
+                    let point = contentView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+                    if contentView.hitTest(point) != nil {
+                        self.updateControlVisibility()
+                    }
                 }
+                self.updateIdleTimer()
             }
-            self?.updateIdleTimer()
             return .rejected
         }, with: self, for: .mouseExited, priority: .modal)
         
@@ -508,6 +528,9 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
         genericView.enhancedIsFloating = { [weak self] in (self?.enhancedPresentation ?? .gallery) != .gallery }
         genericView.enhancedIsPinned = { enhancedFloatingIsPinned }
         genericView.enhancedMenuOpened = { [weak self] in self?.enhancedInput?.endTemporarySpeed() }
+        genericView.enhancedMenuClosed = { [weak self] in self?.updateIdleTimer() }
+        genericView.enhancedIsExternalControls = { enhancedFloatingHasExternalControls }
+        genericView.enhancedToggleExternalControls = { enhancedToggleFloatingExternalControls() }
         genericView.enhancedRefreshSeekButtons()
         enhancedSettingsObserver = NotificationCenter.default.addObserver(
             forName: PlayerSettingsStore.didChange,
@@ -755,11 +778,6 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
             self.enhancedPresentation = enhancedInitialPresentation
             window?.removeAllHandlers(for: self)
             function(pictureInPicture, self)
-            if let window = view.window?.contentView?.window as? Window {
-                setHandlersOn(window: window)
-            }
-            
-            genericView.set(isInPictureInPicture: enhancedPresentation == .mini)
         }
     }
     
@@ -923,6 +941,7 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
 
 extension SVideoController: PlayerCommandTarget {
     public var playerView: NSView { genericView }
+    public var playerAuxiliaryWindow: NSWindow? { enhancedFloatingAuxiliaryWindow }
     public var playerPresentation: PlayerPresentation { enhancedPresentation }
     public var playerInputAllowed: Bool {
         return !isControlsLimited && genericView.enhancedPlaybackControlsAllowed
@@ -985,9 +1004,16 @@ extension SVideoController: PlayerCommandTarget {
         return genericView.enhancedCanHandleMouse(at: point)
     }
     public func playerShowControls(_ show: Bool) {
-        if !show && (genericView.insideControls || genericView.isInMenu) { return }
+        if !show && (genericView.insideControls || genericView.isInMenu || contextMenuOnScreen() || genericView.enhancedControlDragInProgress) {
+            return
+        }
         forceHiddenControls = false
         hideControls.set(!show)
+        if show {
+            updateIdleTimer()
+        } else {
+            hideOnIdleDisposable.set(nil)
+        }
     }
     func enhancedSetPresentation(_ presentation: PlayerPresentation) {
         enhancedInput?.activate()
@@ -1000,6 +1026,10 @@ extension SVideoController: PlayerCommandTarget {
         mediaPlayer.setVideoLayerGravity(.resizeAspect)
         if let window = view.window as? Window { setHandlersOn(window: window) }
         if presentation == .gallery { enhancedInitialPresentation = .mini }
+        controlsIsHidden = false
+        genericView.hideControls(false, animated: false)
+        hideControls.set(false)
+        updateIdleTimer()
     }
     public func playerPerform(_ action: PlayerAction) {
         switch action {

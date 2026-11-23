@@ -177,7 +177,10 @@ public func PlayerSettingsController(page: PlayerSettingsPage = .controls,
             toggle("miniSpaces", playerText("显示在所有桌面", "Show on all Spaces"), \.miniAllSpaces, .innerItem)
             toggle("snap", playerText("靠近角落时吸附", "Snap near screen corners"), \.snapToCorners, .lastItem)
             header(playerText("控制栏", "Controls"))
-            number("hide", playerText("自动隐藏等待时间（秒）", "Auto-hide delay (seconds)"), \.controlsHideDelay, 0.5...15, .singleItem)
+            toggle("externalControls", playerText("默认将独立窗口控制条外置", "Float detached controls outside window"), \.detachedExternalControls, .firstItem)
+            toggle("keepExternalVisible", playerText("外置控制条始终显示", "Keep external controls visible"), \.keepExternalControlsVisible, .innerItem)
+            number("hide", playerText("自动隐藏等待时间（秒）", "Auto-hide delay (seconds)"), \.controlsHideDelay, 0.5...15, .lastItem)
+            note(playerText("在独立播放器中可直接将控制条拖到窗口外，或拖回窗口内归位。", "Drag the controls bar outside the detached player window to float it, or drag it back inside to dock."))
         case .shortcuts:
             header(playerText("键盘快捷键", "Keyboard shortcuts"))
             let actions = PlayerAction.allCases
