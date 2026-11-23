@@ -68,6 +68,7 @@ public struct CinemaRootView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .preferredColorScheme(viewModel.isDarkTheme ? .dark : .light)
         .sheet(item: $viewModel.customMatchSeries) { series in
             CinemaCustomMatchSheet(viewModel: viewModel, series: series, palette: palette)

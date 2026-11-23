@@ -374,6 +374,51 @@ public class ChatControllerView : View, ChatInputDelegate {
     }
     
     private var themeSelectorView: NSView?
+    fileprivate var cinemaOverlayView: NSView?
+    fileprivate var cinemaOverlayActive: Bool = false
+
+    fileprivate func setCinemaOverlay(_ view: NSView?, active: Bool) {
+        let wasActive = cinemaOverlayActive
+        if cinemaOverlayView !== view {
+            cinemaOverlayView?.removeFromSuperview()
+            cinemaOverlayView = view
+        }
+        cinemaOverlayActive = active && view != nil
+        if cinemaOverlayActive, let overlay = cinemaOverlayView {
+            overlay.wantsLayer = true
+            overlay.layer?.zPosition = 10000
+            overlay.frame = bounds
+            overlay.isHidden = false
+            addSubview(overlay)
+            applyCinemaVisibility(active: true)
+            overlay.layoutSubtreeIfNeeded()
+        } else {
+            cinemaOverlayView?.isHidden = true
+            if view == nil {
+                cinemaOverlayView?.removeFromSuperview()
+                cinemaOverlayView = nil
+            }
+            if wasActive {
+                applyCinemaVisibility(active: false)
+                updateFrame(frame, transition: .immediate)
+            }
+        }
+    }
+
+    private func applyCinemaVisibility(active: Bool) {
+        tableView.isHidden = active
+        bubblesView.isHidden = active
+        bubbleShadowView.isHidden = active
+        header.currentView?.isHidden = active
+        floatingPhotosView.isHidden = active
+        gradientMaskView.isHidden = active
+        backgroundView?.isHidden = active
+        if active {
+            inputView.isHidden = true
+            inputShadowView.isHidden = true
+            scroller.isHidden = true
+        }
+    }
     
     let floatingPhotosView: FlippableView = FlippableView()
     
@@ -1026,6 +1071,9 @@ public class ChatControllerView : View, ChatInputDelegate {
     
     public override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        if let overlay = cinemaOverlayView {
+            overlay.frame = NSRect(origin: .zero, size: newSize)
+        }
 
         if self.inLiveResize {
             return
@@ -1234,6 +1282,16 @@ public class ChatControllerView : View, ChatInputDelegate {
 
         if let toasterView = self.toasterView {
             transition.updateFrame(view: toasterView, frame: toasterRect)
+        }
+
+        if let overlay = self.cinemaOverlayView {
+            overlay.frame = NSRect(origin: .zero, size: frame.size)
+            if self.cinemaOverlayActive {
+                if self.subviews.last !== overlay {
+                    self.addSubview(overlay)
+                }
+                self.applyCinemaVisibility(active: true)
+            }
         }
 
         DispatchQueue.main.async { [weak self] in
@@ -11746,7 +11804,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
             NotificationCenter.default.removeObserver(observer)
             cinemaPreferencesObserver = nil
         }
-        cinemaOverlayController?.view.removeFromSuperview()
+        genericView.setCinemaOverlay(nil, active: false)
         cinemaOverlayController = nil
         visibleMessageWorkEnabled = false
         historyRenderGate.setActive(false)
@@ -13648,7 +13706,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
 
     private func syncCinemaOverlayVisibility() {
         guard mode == .history, case let .peer(peerId) = chatLocation else {
-            cinemaOverlayController?.view.removeFromSuperview()
+            genericView.setCinemaOverlay(nil, active: false)
             cinemaOverlayController = nil
             return
         }
@@ -13680,18 +13738,15 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                 )
             }
             if let overlay = cinemaOverlayController {
-                overlay.view.frame = genericView.bounds
-                overlay.view.autoresizingMask = [.width, .height]
-                overlay.view.wantsLayer = true
-                overlay.view.layer?.zPosition = 500
-                genericView.addSubview(overlay.view)
-                overlay.view.isHidden = false
+                overlay.loadViewIfNeeded()
+                genericView.setCinemaOverlay(overlay.view, active: true)
             }
         } else {
-            cinemaOverlayController?.view.isHidden = true
             if !isCurrentCinemaChannel {
-                cinemaOverlayController?.view.removeFromSuperview()
+                genericView.setCinemaOverlay(nil, active: false)
                 cinemaOverlayController = nil
+            } else {
+                genericView.setCinemaOverlay(cinemaOverlayController?.view, active: false)
             }
         }
     }
