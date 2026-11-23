@@ -164,8 +164,13 @@ private final class FloatingVideoSession: NSObject, NSWindowDelegate {
             return event
         }
         if let message = item.entry.message {
+            var sawMessage = false
             messageDisposable.set((item.context.account.postbox.messageView(message.id) |> deliverOnMainQueue).start(next: { [weak self] value in
-                if value.message == nil { self?.close() }
+                if value.message != nil {
+                    sawMessage = true
+                } else if sawMessage {
+                    self?.close()
+                }
             }))
         }
         rotateDisposable.set((item.rotate.get() |> deliverOnMainQueue).start(next: { [weak self] orientation in

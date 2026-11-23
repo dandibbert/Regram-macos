@@ -41,6 +41,9 @@ public final class CinemaChannelController: ViewController {
         if #available(macOS 13.0, *) {
             host.sizingOptions = []
         }
+        if #available(macOS 13.3, *) {
+            host.safeAreaRegions = []
+        }
         view.addSubview(host)
         NSLayoutConstraint.activate([
             host.leadingAnchor.constraint(equalTo: view.leadingAnchor),
