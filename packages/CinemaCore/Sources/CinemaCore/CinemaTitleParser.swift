@@ -489,12 +489,13 @@ public enum CinemaTitleParser {
 
         if containsCJK(trimmed) {
             let tokens = trimmed.split(separator: " ").map(String.init)
-            if tokens.count >= 3, let firstCJKIdx = tokens.firstIndex(where: { containsCJK($0) }), firstCJKIdx >= 2 {
+            if tokens.count >= 2, let firstCJKIdx = tokens.firstIndex(where: { containsCJK($0) }), firstCJKIdx >= 1 {
                 let prefixTokens = tokens[..<firstCJKIdx]
                 if prefixTokens.allSatisfy({ !containsCJK($0) }) {
                     let original = prefixTokens.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
                     let chinese = tokens[firstCJKIdx...].joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-                    if original.count >= 4 && chinese.count >= 2 {
+                    let cjkCount = chinese.unicodeScalars.filter { (0x4E00...0x9FFF).contains($0.value) }.count
+                    if original.count >= 4 && cjkCount >= 2 {
                         return (chinese, original)
                     }
                 }
@@ -515,7 +516,8 @@ public enum CinemaTitleParser {
     }
 
     public static func normalizeKey(_ title: String) -> String {
-        let folded = title
+        let simplified = title.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? title
+        let folded = simplified
             .folding(options: [.diacriticInsensitive, .widthInsensitive, .caseInsensitive], locale: Locale(identifier: "zh_CN"))
         let allowed = folded.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }
         return String(String.UnicodeScalarView(allowed))

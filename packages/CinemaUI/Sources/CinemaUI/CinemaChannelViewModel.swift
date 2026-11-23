@@ -288,6 +288,17 @@ public final class CinemaChannelViewModel: ObservableObject {
         ensureScraped(series: series, forceRefresh: true)
     }
 
+    public func requestScrapeIfNeeded(for series: CinemaSeries) {
+        guard scrapingEnabled else { return }
+        if metadataMap[series.seriesKey] != nil || scrapingKeys.contains(series.seriesKey) {
+            return
+        }
+        if scrapingKeys.count >= 4 {
+            return
+        }
+        ensureScraped(series: series, forceRefresh: false)
+    }
+
     public func loadRemoteImageIfNeeded(urlString: String?) {
         guard let urlString, !urlString.isEmpty else { return }
         if remoteImages[urlString] != nil || loadingImageURLs.contains(urlString) {

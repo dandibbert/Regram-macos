@@ -607,94 +607,99 @@ private struct CinemaSeriesCard: View {
     var body: some View {
         Button(action: { viewModel.openSeries(series) }) {
             VStack(alignment: .leading, spacing: 8) {
-                ZStack {
-                    CinemaArtworkImage(
-                        remoteImage: preferredRemoteURL.flatMap { viewModel.remoteImages[$0] },
-                        fallbackThumb: viewModel.videoThumbnails[series.representativeRecord.uniqueKey],
-                        title: series.displayTitle,
-                        palette: palette
+                Color.clear
+                    .aspectRatio(aspectRatio, contentMode: .fit)
+                    .overlay(
+                        CinemaArtworkImage(
+                            remoteImage: preferredRemoteURL.flatMap { viewModel.remoteImages[$0] },
+                            fallbackThumb: viewModel.videoThumbnails[series.representativeRecord.uniqueKey],
+                            title: series.displayTitle,
+                            palette: palette
+                        )
                     )
-                    .aspectRatio(aspectRatio, contentMode: .fill)
-                    .frame(maxWidth: .infinity)
-                    .clipped()
-
-                    VStack {
-                        HStack {
-                            if let res = series.bestResolution {
-                                Text(res)
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2.5)
-                                    .background(Color.black.opacity(0.68))
-                                    .clipShape(RoundedRectangle(cornerRadius: 5))
-                            }
-                            Spacer()
-                            Text(series.episodeCountBadge)
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.black.opacity(0.72))
-                                .clipShape(Capsule())
-                        }
-                        Spacer()
-                        HStack {
-                            if let rating = series.metadata?.rating {
-                                HStack(spacing: 3) {
-                                    Image(systemName: "star.fill")
-                                        .font(.system(size: 9.5))
-                                        .foregroundColor(Color(red: 1.0, green: 0.78, blue: 0.25))
-                                    Text(String(format: "%.1f", rating))
-                                        .font(.system(size: 11, weight: .bold))
+                    .overlay(
+                        VStack {
+                            HStack {
+                                if let res = series.bestResolution {
+                                    Text(res)
+                                        .font(.system(size: 10, weight: .bold))
                                         .foregroundColor(.white)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2.5)
+                                        .background(Color.black.opacity(0.68))
+                                        .clipShape(RoundedRectangle(cornerRadius: 5))
                                 }
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.black.opacity(0.72))
-                                .clipShape(Capsule())
+                                Spacer()
+                                Text(series.episodeCountBadge)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(Color.black.opacity(0.72))
+                                    .clipShape(Capsule())
                             }
                             Spacer()
-                        }
-                    }
-                    .padding(8)
-
-                    if hovered {
-                        ZStack {
-                            Color.black.opacity(0.32)
-                            Button(action: { viewModel.playSeries(series) }) {
-                                Image(systemName: "play.fill")
-                                    .font(.system(size: 20))
-                                    .foregroundColor(.white)
-                                    .frame(width: 48, height: 48)
-                                    .background(palette.accent.opacity(0.92))
-                                    .clipShape(Circle())
-                                    .shadow(color: .black.opacity(0.35), radius: 10)
+                            HStack {
+                                if let rating = series.metadata?.rating {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "star.fill")
+                                            .font(.system(size: 9.5))
+                                            .foregroundColor(Color(red: 1.0, green: 0.78, blue: 0.25))
+                                        Text(String(format: "%.1f", rating))
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(.white)
+                                    }
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(Color.black.opacity(0.72))
+                                    .clipShape(Capsule())
+                                }
+                                Spacer()
                             }
-                            .buttonStyle(.plain)
                         }
-                    }
-                }
-                .aspectRatio(aspectRatio, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(hovered ? palette.accent.opacity(0.75) : palette.border, lineWidth: hovered ? 1.5 : 1)
-                )
-                .shadow(color: Color.black.opacity(hovered ? 0.32 : 0.14), radius: hovered ? 12 : 5, y: hovered ? 6 : 2)
+                        .padding(8)
+                    )
+                    .overlay(
+                        Group {
+                            if hovered {
+                                ZStack {
+                                    Color.black.opacity(0.32)
+                                    Button(action: { viewModel.playSeries(series) }) {
+                                        Image(systemName: "play.fill")
+                                            .font(.system(size: 20))
+                                            .foregroundColor(.white)
+                                            .frame(width: 48, height: 48)
+                                            .background(palette.accent.opacity(0.92))
+                                            .clipShape(Circle())
+                                            .shadow(color: .black.opacity(0.35), radius: 10)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .stroke(hovered ? palette.accent.opacity(0.75) : palette.border, lineWidth: hovered ? 1.5 : 1)
+                    )
+                    .shadow(color: Color.black.opacity(hovered ? 0.32 : 0.14), radius: hovered ? 12 : 5, y: hovered ? 6 : 2)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(series.displayTitle)
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundColor(palette.primaryText)
                         .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Text(cardSubtitle)
                         .font(.system(size: 11.5))
                         .foregroundColor(palette.secondaryText)
                         .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, 2)
             }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
             .scaleEffect(hovered ? 1.025 : 1.0)
             .animation(.easeOut(duration: 0.16), value: hovered)
         }
@@ -712,6 +717,7 @@ private struct CinemaSeriesCard: View {
         .onAppear {
             viewModel.loadThumbnailIfNeeded(for: series.representativeRecord)
             viewModel.loadRemoteImageIfNeeded(urlString: preferredRemoteURL)
+            viewModel.requestScrapeIfNeeded(for: series)
         }
     }
 
@@ -1265,32 +1271,38 @@ private struct CinemaArtworkImage: View {
     let palette: CinemaPalette
 
     var body: some View {
-        ZStack {
-            if let image = remoteImage ?? fallbackThumb {
-                Image(nsImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            } else {
-                LinearGradient(
-                    colors: [
-                        palette.accent.opacity(0.32),
-                        palette.cardSurface
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                VStack(spacing: 6) {
-                    Image(systemName: "film")
-                        .font(.system(size: 24))
-                        .foregroundColor(palette.tertiaryText)
-                    Text(title)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(palette.secondaryText)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .padding(.horizontal, 10)
+        GeometryReader { geo in
+            ZStack {
+                if let image = remoteImage ?? fallbackThumb {
+                    Image(nsImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                } else {
+                    LinearGradient(
+                        colors: [
+                            palette.accent.opacity(0.32),
+                            palette.cardSurface
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    VStack(spacing: 6) {
+                        Image(systemName: "film")
+                            .font(.system(size: 24))
+                            .foregroundColor(palette.tertiaryText)
+                        Text(title)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(palette.secondaryText)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .padding(.horizontal, 10)
+                    }
                 }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
         }
     }
 }

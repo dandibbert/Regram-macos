@@ -89,6 +89,27 @@ final class CinemaCoreTests: XCTestCase {
         XCTAssertEqual(movie.resolution, "4K")
         XCTAssertEqual(movie.hashtags, ["科幻"])
         XCTAssertNil(movie.episodeNumber)
+
+        let singleRomaji = CinemaTitleParser.parse(caption: "[ANi] Horemajo 你好，身為魔女的我，被心上人委託製作迷情藥 - 04 [1080P]", fileName: nil)
+        XCTAssertEqual(singleRomaji.displayTitle, "你好，身為魔女的我，被心上人委託製作迷情藥")
+        XCTAssertEqual(singleRomaji.originalTitle, "Horemajo")
+        XCTAssertEqual(singleRomaji.episodeNumber, 4)
+
+        let simplified = CinemaTitleParser.parse(caption: "[Dynamis One] 转生哥布林有问题吗？ - 08 [1080P]", fileName: nil)
+        let traditional = CinemaTitleParser.parse(caption: "[ANi] 轉生哥布林有問題嗎？ - 08 [1080P]", fileName: nil)
+        XCTAssertEqual(simplified.seriesKey, traditional.seriesKey)
+    }
+
+    func testMergesDifferentParsedKeysSharingSameScrapedExternalId() {
+        let r1 = CinemaVideoRecord(messageId: 201, peerId: 1, date: 100, caption: "[A] Alias One - 01 [1080P]")
+        let r2 = CinemaVideoRecord(messageId: 202, peerId: 1, date: 110, caption: "[B] 别名二 - 02 [1080P]")
+        let k1 = CinemaTitleParser.parse(caption: r1.caption, fileName: nil).seriesKey
+        let k2 = CinemaTitleParser.parse(caption: r2.caption, fileName: nil).seriesKey
+        XCTAssertNotEqual(k1, k2)
+        let meta = CinemaMetadata(queryKey: k1, source: .bangumi, externalId: "bgm:999999", title: "统一标题")
+        let catalog = CinemaCatalogBuilder.buildCatalog(from: [r1, r2], metadataMap: [k1: meta, k2: meta])
+        XCTAssertEqual(catalog.series.count, 1)
+        XCTAssertEqual(catalog.series[0].episodes.map(\.episodeNumber), [1, 2])
     }
 
     func testSearchCatalogGroupsScatteredResults() {
