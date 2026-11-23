@@ -221,6 +221,9 @@ public struct ChatUIHooks {
     public let appIsLocked: () -> Signal<Bool, NoError>?
     public let appIsLockedValue: () -> Bool?
     public let makeChannelAdminModal: (any AccountContextProtocol, PeerId, PeerId, ChannelParticipant?) -> ModalViewController
+    public var isCinemaChannel: ((Int64, Int64) -> Bool)? = nil
+    public var setCinemaChannel: ((Bool, Int64, Int64) -> Void)? = nil
+    public var makeCinemaChannelController: ((any AccountContextProtocol, PeerId, @escaping () -> Void, @escaping (MessageId) -> Void, @escaping () -> Void) -> ViewController)? = nil
 
     public init(clearNotifies: @escaping (PeerId, MessageId) -> Void,
                 closeEntertainmentPopover: @escaping (any AccountContextProtocol) -> Void,

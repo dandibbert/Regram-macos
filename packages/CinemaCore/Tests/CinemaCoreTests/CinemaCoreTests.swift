@@ -1,0 +1,184 @@
+import XCTest
+@testable import CinemaCore
+
+final class CinemaCoreTests: XCTestCase {
+    func testParsesUserScreenshotFansubFormat() {
+        let caption3 = "晚街与灯 | Re:Zero kara Hajimeru Isekai Seikatsu Re：从零开始的异世界生活 第四季丧失篇合集 - 03 [WebRip 1080P AVC AAC 合集版 简日双语内嵌]"
+        let caption5 = "晚街与灯 | Re:Zero kara Hajimeru Isekai Seikatsu Re：从零开始的异世界生活 第四季丧失篇合集 - 05 [WebRip 1080P AVC AAC 合集版 简日双语内嵌]"
+
+        let parsed3 = CinemaTitleParser.parse(caption: caption3, fileName: nil)
+        let parsed5 = CinemaTitleParser.parse(caption: caption5, fileName: nil)
+
+        XCTAssertEqual(parsed3.releaseGroup, "晚街与灯")
+        XCTAssertEqual(parsed3.displayTitle, "Re：从零开始的异世界生活")
+        XCTAssertEqual(parsed3.originalTitle, "Re:Zero kara Hajimeru Isekai Seikatsu")
+        XCTAssertEqual(parsed3.season, 4)
+        XCTAssertEqual(parsed3.arcTitle, "丧失篇")
+        XCTAssertEqual(parsed3.episodeNumber, 3)
+        XCTAssertEqual(parsed3.episodeLabel, "第 03 集")
+        XCTAssertEqual(parsed3.resolution, "1080P")
+        XCTAssertTrue(parsed3.technicalTags.contains("WebRip"))
+        XCTAssertTrue(parsed3.technicalTags.contains("AVC"))
+        XCTAssertTrue(parsed3.technicalTags.contains("简日双语"))
+
+        XCTAssertEqual(parsed5.episodeNumber, 5)
+        XCTAssertEqual(parsed3.seriesKey, parsed5.seriesKey)
+    }
+
+    func testMergesDifferentFansubGroupsIntoMultiVersionEpisode() {
+        let r1 = CinemaVideoRecord(
+            messageId: 101,
+            peerId: 1,
+            date: 1000,
+            caption: "晚街与灯 | Re:Zero kara Hajimeru Isekai Seikatsu Re：从零开始的异世界生活 第四季丧失篇合集 - 03 [WebRip 1080P AVC AAC 合集版 简日双语内嵌]",
+            duration: 1420,
+            fileSize: 381_800_000
+        )
+        let r2 = CinemaVideoRecord(
+            messageId: 102,
+            peerId: 1,
+            date: 1010,
+            caption: "[ANi] Re：从零开始的异世界生活 第四季 - 03 [4K][WEB-DL][简日双语]",
+            duration: 1420,
+            fileSize: 980_000_000
+        )
+        let r3 = CinemaVideoRecord(
+            messageId: 103,
+            peerId: 1,
+            date: 1020,
+            caption: "晚街与灯 | Re:Zero kara Hajimeru Isekai Seikatsu Re：从零开始的异世界生活 第四季丧失篇合集 - 05 [WebRip 1080P AVC AAC 合集版 简日双语内嵌]",
+            duration: 1420,
+            fileSize: 404_200_000
+        )
+        let r4 = CinemaVideoRecord(
+            messageId: 104,
+            peerId: 1,
+            date: 1030,
+            caption: "晚街与灯 | Re:Zero kara Hajimeru Isekai Seikatsu Re：从零开始的异世界生活 第四季丧失篇合集 - 01 [WebRip 1080P AVC AAC 合集版 简日双语内嵌]",
+            duration: 1420,
+            fileSize: 390_000_000,
+            playbackPosition: 540
+        )
+
+        let catalog = CinemaCatalogBuilder.buildCatalog(from: [r3, r1, r2, r4])
+        XCTAssertEqual(catalog.series.count, 1)
+        let series = catalog.series[0]
+        XCTAssertEqual(series.episodes.map(\.episodeNumber), [1, 3, 5])
+        XCTAssertEqual(series.episodes[1].versions.count, 2)
+        XCTAssertEqual(series.episodes[1].primaryVersion.resolution, "4K")
+        XCTAssertEqual(catalog.continueWatching.count, 1)
+        XCTAssertEqual(catalog.continueWatching[0].episode.episodeNumber, 1)
+    }
+
+    func testParsesWesternSeriesAndMoviesAndBracketEpisodes() {
+        let tv = CinemaTitleParser.parse(caption: "", fileName: "Breaking.Bad.S05E14.2160p.WEB-DL.HDR.HEVC.mkv")
+        XCTAssertEqual(tv.displayTitle, "Breaking Bad")
+        XCTAssertEqual(tv.season, 5)
+        XCTAssertEqual(tv.episodeNumber, 14)
+        XCTAssertEqual(tv.resolution, "4K")
+        XCTAssertTrue(tv.technicalTags.contains("HDR"))
+
+        let anime = CinemaTitleParser.parse(caption: "【喵萌奶茶屋】★04月新番★[夜晚的水母不会游泳 / Yoru no Kurage wa Oyogenai][04][1080p][简日双语]", fileName: nil)
+        XCTAssertEqual(anime.releaseGroup, "喵萌奶茶屋")
+        XCTAssertEqual(anime.episodeNumber, 4)
+        XCTAssertEqual(anime.resolution, "1080P")
+
+        let movie = CinemaTitleParser.parse(caption: "沙丘2 (2024) 4K HDR 杜比视界 #科幻", fileName: nil)
+        XCTAssertEqual(movie.displayTitle, "沙丘2")
+        XCTAssertEqual(movie.year, 2024)
+        XCTAssertEqual(movie.resolution, "4K")
+        XCTAssertEqual(movie.hashtags, ["科幻"])
+        XCTAssertNil(movie.episodeNumber)
+    }
+
+    func testSearchCatalogGroupsScatteredResults() {
+        let records = [
+            CinemaVideoRecord(messageId: 10, peerId: 1, date: 300, caption: "晚街与灯 | Re:Zero kara Hajimeru Isekai Seikatsu Re：从零开始的异世界生活 第四季丧失篇合集 - 05 [1080P]"),
+            CinemaVideoRecord(messageId: 11, peerId: 1, date: 200, caption: "[ANi] 葬送的芙莉莲 - 01 [1080P]"),
+            CinemaVideoRecord(messageId: 12, peerId: 1, date: 100, caption: "晚街与灯 | Re:Zero kara Hajimeru Isekai Seikatsu Re：从零开始的异世界生活 第四季丧失篇合集 - 02 [1080P]")
+        ]
+
+        let result = CinemaCatalogBuilder.buildSearchCatalog(from: records, query: "从零开始")
+        XCTAssertEqual(result.totalVideos, 2)
+        XCTAssertEqual(result.series.count, 1)
+        XCTAssertEqual(result.series[0].episodes.map(\.episodeNumber), [2, 5])
+    }
+
+    func testPreferencesStorePersistsCinemaChannels() {
+        let suiteName = "CinemaCoreTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = CinemaPreferencesStore(defaults: defaults, key: "test.prefs")
+        XCTAssertFalse(store.isCinemaChannel(accountId: 1, peerId: 42))
+        XCTAssertTrue(store.toggleCinemaChannel(accountId: 1, peerId: 42))
+        XCTAssertTrue(store.isCinemaChannel(accountId: 1, peerId: 42))
+
+        let reloaded = CinemaPreferencesStore(defaults: defaults, key: "test.prefs")
+        XCTAssertTrue(reloaded.isCinemaChannel(accountId: 1, peerId: 42))
+        XCTAssertFalse(reloaded.isCinemaChannel(accountId: 2, peerId: 42))
+    }
+
+    func testBangumiScraperDecodesSubjectAndEpisodesAndCaches() async {
+        final class MockHTTP: CinemaHTTPClient, @unchecked Sendable {
+            var calls = 0
+            func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                calls += 1
+                let url = request.url!
+                let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                if url.path.contains("/search/subjects") {
+                    let json = """
+                    {
+                      "data": [
+                        {
+                          "id": 500001,
+                          "type": 2,
+                          "name": "Re:ゼロから始める異世界生活 4th season",
+                          "name_cn": "Re：从零开始的异世界生活 第四季",
+                          "summary": "菜月昴的新旅程。",
+                          "date": "2026-04-01",
+                          "eps": 16,
+                          "score": 8.6,
+                          "images": { "large": "https://lain.bgm.tv/pic/cover/l/test.jpg" },
+                          "tags": [{ "name": "奇幻" }, { "name": "异世界" }]
+                        }
+                      ]
+                    }
+                    """
+                    return (Data(json.utf8), response)
+                }
+                let epJson = """
+                {
+                  "data": [
+                    { "id": 1, "ep": 3, "sort": 3, "name": "Ep 3", "name_cn": "暗夜微光", "airdate": "2026-04-15", "duration": "23:40" }
+                  ]
+                }
+                """
+                return (Data(epJson.utf8), response)
+            }
+        }
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("CinemaTestCache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mock = MockHTTP()
+        let scraper = CinemaMetadataScraper(http: mock, cache: CinemaMetadataCache(directory: tempDir))
+        let record = CinemaVideoRecord(
+            messageId: 1,
+            peerId: 1,
+            date: 100,
+            caption: "晚街与灯 | Re:Zero kara Hajimeru Isekai Seikatsu Re：从零开始的异世界生活 第四季丧失篇合集 - 03 [WebRip 1080P]"
+        )
+        let series = CinemaCatalogBuilder.buildCatalog(from: [record]).series[0]
+
+        let meta1 = await scraper.metadata(for: series)
+        XCTAssertEqual(meta1?.title, "Re：从零开始的异世界生活 第四季")
+        XCTAssertEqual(meta1?.rating, 8.6)
+        XCTAssertEqual(meta1?.episodeInfo(for: 3)?.title, "暗夜微光")
+        XCTAssertEqual(mock.calls, 2)
+
+        let meta2 = await scraper.metadata(for: series)
+        XCTAssertEqual(meta2?.externalId, "bgm:500001")
+        XCTAssertEqual(mock.calls, 2)
+    }
+}

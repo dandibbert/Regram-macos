@@ -746,6 +746,12 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
                 DispatchQueue.main.async {
                     if let duration = self?.mediaPlayer.duration, duration < 30 {
                         self?.mediaPlayer.seek(0, play: true)
+                    } else if let messageId = self?.message?.id {
+                        NotificationCenter.default.post(
+                            name: Notification.Name("RegramCinemaPlaybackCompleted"),
+                            object: nil,
+                            userInfo: ["messageId": messageId]
+                        )
                     }
                     self?.hideControls.set(false)
                     self?.updateIdleTimer()

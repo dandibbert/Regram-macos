@@ -914,6 +914,8 @@
 		1ADD8BCCDC6049B68CE86BFE /* SimilarPeersHooksInstall.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4793112A0E44048B603D019 /* SimilarPeersHooksInstall.swift */; };
 		53C2655B791449A18A453BBD /* GroupsInCommonUI in Frameworks */ = {isa = PBXBuildFile; productRef = 8C849FFE3CF443CEAAFD9A65 /* GroupsInCommonUI */; };
 		E4A9D0010000000000000001 /* EnhancedMediaPlayer in Frameworks */ = {isa = PBXBuildFile; productRef = E4A9D0010000000000000003 /* EnhancedMediaPlayer */; };
+		C1AE00010000000000000001 /* CinemaCore in Frameworks */ = {isa = PBXBuildFile; productRef = C1AE00010000000000000003 /* CinemaCore */; };
+		C1AE00020000000000000001 /* CinemaUI in Frameworks */ = {isa = PBXBuildFile; productRef = C1AE00020000000000000003 /* CinemaUI */; };
 		5105D43394A54BCB8773E53C /* QrStudioUI in Frameworks */ = {isa = PBXBuildFile; productRef = 019B2BAFB79C48F1A4A5666E /* QrStudioUI */; };
 		A1A11A1A0000000000000001 /* AppAnalytics in Frameworks */ = {isa = PBXBuildFile; productRef = A1A11A1A0000000000000003 /* AppAnalytics */; };
 		7110771E0000000000000004 /* TLottie in Frameworks */ = {isa = PBXBuildFile; productRef = 7110771E0000000000000002 /* TLottie */; };
@@ -1975,6 +1977,8 @@
 		C4793112A0E44048B603D019 /* SimilarPeersHooksInstall.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SimilarPeersHooksInstall.swift; sourceTree = "<group>"; };
 		2382F66FCB03472CB031B1D7 /* GroupsInCommonUI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = GroupsInCommonUI; path = packages/GroupsInCommonUI; sourceTree = "<group>"; };
 		E4A9D0010000000000000002 /* EnhancedMediaPlayer */ = {isa = PBXFileReference; lastKnownFileType = folder; name = EnhancedMediaPlayer; path = packages/EnhancedMediaPlayer; sourceTree = "<group>"; };
+		C1AE00010000000000000002 /* CinemaCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = CinemaCore; path = packages/CinemaCore; sourceTree = "<group>"; };
+		C1AE00020000000000000002 /* CinemaUI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = CinemaUI; path = packages/CinemaUI; sourceTree = "<group>"; };
 		3735CDD1DC42418CBDF358F5 /* QrStudioUI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = QrStudioUI; path = packages/QrStudioUI; sourceTree = "<group>"; };
 		A1A11A1A0000000000000002 /* AppAnalytics */ = {isa = PBXFileReference; lastKnownFileType = folder; name = AppAnalytics; path = packages/AppAnalytics; sourceTree = "<group>"; };
 		7110771E0000000000000001 /* TLottie */ = {isa = PBXFileReference; lastKnownFileType = folder; name = TLottie; path = packages/TLottie; sourceTree = "<group>"; };
@@ -2124,6 +2128,8 @@
 				E83AD432732D5B3FA3BA9F2D /* RegramUI in Frameworks */,
 				53C2655B791449A18A453BBD /* GroupsInCommonUI in Frameworks */,
 				E4A9D0010000000000000001 /* EnhancedMediaPlayer in Frameworks */,
+				C1AE00010000000000000001 /* CinemaCore in Frameworks */,
+				C1AE00020000000000000001 /* CinemaUI in Frameworks */,
 				5105D43394A54BCB8773E53C /* QrStudioUI in Frameworks */,
 				A1A11A1A0000000000000001 /* AppAnalytics in Frameworks */,
 				30DECBEE8AA74A1A56AEF60F /* HTMLBubbles in Frameworks */,
@@ -2799,6 +2805,8 @@
 				259F0794284456B8AD3BCBF5 /* RegramServices */,
 				2382F66FCB03472CB031B1D7 /* GroupsInCommonUI */,
 				E4A9D0010000000000000002 /* EnhancedMediaPlayer */,
+				C1AE00010000000000000002 /* CinemaCore */,
+				C1AE00020000000000000002 /* CinemaUI */,
 				3735CDD1DC42418CBDF358F5 /* QrStudioUI */,
 				A1A11A1A0000000000000002 /* AppAnalytics */,
 				7110771E0000000000000001 /* TLottie */,
@@ -3772,6 +3780,8 @@
 				84A1701E123256D7A0BC172E /* RegramUI */,
 				8C849FFE3CF443CEAAFD9A65 /* GroupsInCommonUI */,
 				E4A9D0010000000000000003 /* EnhancedMediaPlayer */,
+				C1AE00010000000000000003 /* CinemaCore */,
+				C1AE00020000000000000003 /* CinemaUI */,
 				019B2BAFB79C48F1A4A5666E /* QrStudioUI */,
 				A1A11A1A0000000000000003 /* AppAnalytics */,
 				7110771E0000000000000002 /* TLottie */,
@@ -4032,6 +4042,8 @@
 			packageReferences = (
 				B7B0E9A52B99523BAB1DFD86 /* XCLocalSwiftPackageReference "packages/RegramServices" */,
 				E4A9D0010000000000000004 /* XCLocalSwiftPackageReference "packages/EnhancedMediaPlayer" */,
+				C1AE00010000000000000004 /* XCLocalSwiftPackageReference "packages/CinemaCore" */,
+				C1AE00020000000000000004 /* XCLocalSwiftPackageReference "packages/CinemaUI" */,
 				E6847C64125E57E996743CCA /* XCLocalSwiftPackageReference "packages/RegramUI" */,
 				96295964D06C55868CFC39B7 /* XCLocalSwiftPackageReference "packages/RegramCore" */,
 				8412CCD8FD1ED53B957DC5A9 /* XCLocalSwiftPackageReference "packages/AvatarUI" */,
@@ -5372,6 +5384,8 @@
 		E6847C64125E57E996743CCA /* XCLocalSwiftPackageReference "packages/RegramUI" */ = {isa = XCLocalSwiftPackageReference; relativePath = packages/RegramUI; };
 		B7B0E9A52B99523BAB1DFD86 /* XCLocalSwiftPackageReference "packages/RegramServices" */ = {isa = XCLocalSwiftPackageReference; relativePath = packages/RegramServices; };
 		E4A9D0010000000000000004 /* XCLocalSwiftPackageReference "packages/EnhancedMediaPlayer" */ = {isa = XCLocalSwiftPackageReference; relativePath = packages/EnhancedMediaPlayer; };
+		C1AE00010000000000000004 /* XCLocalSwiftPackageReference "packages/CinemaCore" */ = {isa = XCLocalSwiftPackageReference; relativePath = packages/CinemaCore; };
+		C1AE00020000000000000004 /* XCLocalSwiftPackageReference "packages/CinemaUI" */ = {isa = XCLocalSwiftPackageReference; relativePath = packages/CinemaUI; };
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -6268,6 +6282,8 @@
 		8BE0F3050B8B5791956B3FE4 /* RegramCore */ = {isa = XCSwiftPackageProductDependency; package = 96295964D06C55868CFC39B7; productName = RegramCore; };
 		84A1701E123256D7A0BC172E /* RegramUI */ = {isa = XCSwiftPackageProductDependency; package = E6847C64125E57E996743CCA; productName = RegramUI; };
 		E4A9D0010000000000000003 /* EnhancedMediaPlayer */ = {isa = XCSwiftPackageProductDependency; package = E4A9D0010000000000000004; productName = EnhancedMediaPlayer; };
+		C1AE00010000000000000003 /* CinemaCore */ = {isa = XCSwiftPackageProductDependency; package = C1AE00010000000000000004; productName = CinemaCore; };
+		C1AE00020000000000000003 /* CinemaUI */ = {isa = XCSwiftPackageProductDependency; package = C1AE00020000000000000004; productName = CinemaUI; };
 		C0DEBACC1000000000000003 /* AccountResetSupport */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = AccountResetSupport;

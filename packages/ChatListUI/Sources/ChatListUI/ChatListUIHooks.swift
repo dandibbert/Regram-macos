@@ -118,6 +118,8 @@ public struct ChatListUIHooks {
     public let makeEditForumTopicController: (any AccountContextProtocol, PeerId, MessageHistoryThreadData, Int64) -> ViewController
     public let formatPhoneNumber: (any AccountContextProtocol, String) -> String
     public let crashReportCard: (any AccountContextProtocol) -> Signal<ChatListCrashReportCard?, NoError>
+    public var isCinemaChannel: ((Int64, Int64) -> Bool)?
+    public var toggleCinemaChannel: ((Int64, Int64) -> Bool)?
     public let openDemoAccount: (any AccountContextProtocol, AccountRecordId) -> Void
 
     public init(makeShareLinkModal: @escaping (any AccountContextProtocol, String) -> ModalViewController,

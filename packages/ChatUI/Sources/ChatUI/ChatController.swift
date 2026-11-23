@@ -2608,6 +2608,9 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
     private let peerInputActivitiesDisposable:MetaDisposable = MetaDisposable()
     private let connectionStatusDisposable:MetaDisposable = MetaDisposable()
     private let messagesActionDisposable:MetaDisposable = MetaDisposable()
+    private var cinemaOverlayController: ViewController?
+    private var cinemaOverlayManuallyHidden: Bool = false
+    private var cinemaPreferencesObserver: NSObjectProtocol?
     private let unblockDisposable:MetaDisposable = MetaDisposable()
     private let updatePinnedDisposable:MetaDisposable = MetaDisposable()
     private let tonAddressMenuDisposable = MetaDisposable()
@@ -3356,6 +3359,22 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
         }
         genericView.bubblesView.menuContextMenu = { [weak self] in
             return self?.buildChatActionsMenu()
+        }
+
+        cinemaPreferencesObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name("RegramCinemaPreferencesDidChange"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            let enabled = self.isCurrentCinemaChannel
+            if enabled {
+                self.cinemaOverlayManuallyHidden = false
+            }
+            self.syncCinemaOverlayVisibility()
+        }
+        if isCurrentCinemaChannel && focusTarget == nil {
+            syncCinemaOverlayVisibility()
         }
         
         keepShortcutDisposable.set(context.engine.accountData.keepShortcutMessageListUpdated().start())
@@ -11141,6 +11160,27 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                     items.append(groupAdminsItem)
                 }
 
+                if let mainPeer = peerViewMainPeer(peerView) as? TelegramChannel, !mainPeer.isMonoForum {
+                    let accountId = context.peerId.toInt64()
+                    let targetPeerId = mainPeer.id.toInt64()
+                    let isCinema = ChatUIHooks.shared.isCinemaChannel?(accountId, targetPeerId) == true
+                    if isCinema {
+                        items.append(ContextMenuItem("返回影院模式", handler: { [weak self] in
+                            self?.cinemaOverlayManuallyHidden = false
+                            self?.syncCinemaOverlayVisibility()
+                        }, itemImage: MenuAnimation.menu_play.value))
+                        items.append(ContextMenuItem("取消影院频道", handler: {
+                            ChatUIHooks.shared.setCinemaChannel?(false, accountId, targetPeerId)
+                        }, itemImage: MenuAnimation.menu_clear_history.value))
+                    } else {
+                        items.append(ContextMenuItem("设为影院频道", handler: { [weak self] in
+                            self?.cinemaOverlayManuallyHidden = false
+                            ChatUIHooks.shared.setCinemaChannel?(true, accountId, targetPeerId)
+                            self?.syncCinemaOverlayVisibility()
+                        }, itemImage: MenuAnimation.menu_play.value))
+                    }
+                }
+
 
                 if let notificationSettings = peerView.notificationSettings as? TelegramPeerNotificationSettings, !self.isAdChat {
                     if chatInteraction.peerId != context.peerId && chatSidebarKind(chatInteraction.presentation) == nil {
@@ -11702,6 +11742,12 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
             return
         }
         didCleanup = true
+        if let observer = cinemaPreferencesObserver {
+            NotificationCenter.default.removeObserver(observer)
+            cinemaPreferencesObserver = nil
+        }
+        cinemaOverlayController?.view.removeFromSuperview()
+        cinemaOverlayController = nil
         visibleMessageWorkEnabled = false
         historyRenderGate.setActive(false)
         cancelAlwaysUseAIRequest()
@@ -12029,6 +12075,9 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
 
         isPushedGlobalBackground = true
         updateBubblesBackButton()
+        if isCurrentCinemaChannel && !cinemaOverlayManuallyHidden {
+            syncCinemaOverlayVisibility()
+        }
         
 
         if let initialAction = self.chatInteraction.presentation.initialAction {
@@ -13592,8 +13641,64 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
         genericView.tableView.scroll(to: scroll)
     }
     
+    private var isCurrentCinemaChannel: Bool {
+        guard mode == .history, case let .peer(peerId) = chatLocation else { return false }
+        return ChatUIHooks.shared.isCinemaChannel?(context.peerId.toInt64(), peerId.toInt64()) == true
+    }
+
+    private func syncCinemaOverlayVisibility() {
+        guard mode == .history, case let .peer(peerId) = chatLocation else {
+            cinemaOverlayController?.view.removeFromSuperview()
+            cinemaOverlayController = nil
+            return
+        }
+        let shouldShow = isCurrentCinemaChannel && !cinemaOverlayManuallyHidden
+        if shouldShow {
+            if cinemaOverlayController == nil {
+                cinemaOverlayController = ChatUIHooks.shared.makeCinemaChannelController?(
+                    context,
+                    peerId,
+                    { [weak self] in
+                        self?.cinemaOverlayManuallyHidden = true
+                        self?.syncCinemaOverlayVisibility()
+                    },
+                    { [weak self] messageId in
+                        guard let self else { return }
+                        self.cinemaOverlayManuallyHidden = true
+                        self.syncCinemaOverlayVisibility()
+                        self.chatInteraction.focusMessageId(
+                            nil,
+                            .init(messageId: messageId, string: nil),
+                            .center(id: 0, innerId: nil, animated: true, focus: .init(focus: true), inset: 0)
+                        )
+                    },
+                    { [weak self] in
+                        guard let self else { return }
+                        ChatUIHooks.shared.setCinemaChannel?(false, self.context.peerId.toInt64(), peerId.toInt64())
+                        self.syncCinemaOverlayVisibility()
+                    }
+                )
+            }
+            if let overlay = cinemaOverlayController {
+                overlay.view.frame = genericView.bounds
+                overlay.view.autoresizingMask = [.width, .height]
+                overlay.view.wantsLayer = true
+                overlay.view.layer?.zPosition = 500
+                genericView.addSubview(overlay.view)
+                overlay.view.isHidden = false
+            }
+        } else {
+            cinemaOverlayController?.view.isHidden = true
+            if !isCurrentCinemaChannel {
+                cinemaOverlayController?.view.removeFromSuperview()
+                cinemaOverlayController = nil
+            }
+        }
+    }
+
     public override func updateLocalizationAndTheme(theme: PresentationTheme) {
         super.updateLocalizationAndTheme(theme: genericView.chatTheme ?? theme)
+        cinemaOverlayController?.updateLocalizationAndTheme(theme: theme)
     }
     
     

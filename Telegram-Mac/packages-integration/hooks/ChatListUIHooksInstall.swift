@@ -6,6 +6,7 @@ import SwiftSignalKit
 import ChatListUI
 import CrashReports
 import ApiCredentials
+import CinemaCore
 
 extension FWDNavigationAction: @retroactive ChatListForwardAction {
 
@@ -173,6 +174,12 @@ func installChatListUIHooks() {
     })
     hooks.navigateToChatWithContext = { navigation, context, chatLocation, mode, focusTarget, initialAction, holder, additional, style, analyticsContext, callback in
         navigateToChat(navigation: navigation, context: context.concrete, chatLocation: chatLocation, mode: mode, focusTarget: focusTarget, initialAction: initialAction, chatLocationContextHolder: holder, additional: additional, navigationStyle: style, callback: callback, analyticsContext: analyticsContext)
+    }
+    hooks.isCinemaChannel = { accountId, peerId in
+        CinemaPreferencesStore.shared.isCinemaChannel(accountId: accountId, peerId: peerId)
+    }
+    hooks.toggleCinemaChannel = { accountId, peerId in
+        CinemaPreferencesStore.shared.toggleCinemaChannel(accountId: accountId, peerId: peerId)
     }
     ChatListUIHooks.install(hooks)
 }

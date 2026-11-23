@@ -2360,6 +2360,12 @@ public class ChatListRowItem: TableRowItem {
                     }, itemImage: MenuAnimation.menu_delete.value))
                     thirdGroup.append(ContextMenuItem(strings().chatListContextDeleteAndExit, handler: deleteChat, itemMode: .destruct, itemImage: MenuAnimation.menu_delete.value))
                 } else if let peer = peer._asPeer() as? TelegramChannel, !isAd, !peer.flags.contains(.hasGeo), !mode.savedMessages {
+                    let accountId = context.peerId.toInt64()
+                    let channelPeerId = peer.id.toInt64()
+                    let isCinema = ChatListUIHooks.shared.isCinemaChannel?(accountId, channelPeerId) == true
+                    firstGroup.append(ContextMenuItem(isCinema ? "取消影院频道" : "设为影院频道", handler: {
+                        _ = ChatListUIHooks.shared.toggleCinemaChannel?(accountId, channelPeerId)
+                    }, itemImage: MenuAnimation.menu_play.value))
                     
                     if case .broadcast = peer.info {
                         thirdGroup.append(ContextMenuItem(strings().chatListContextLeaveChannel, handler: deleteChat, itemMode: .destruct, itemImage: MenuAnimation.menu_leave.value))

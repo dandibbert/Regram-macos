@@ -14,6 +14,9 @@ import WebAppUI
 import ImageCanvasUI
 import PeerInfoUI
 import AvatarEditorUI
+import GalleryUI
+import CinemaCore
+import CinemaUI
 
 extension GlobalBadgeNode: @retroactive ChatUIBadgeNode {
 
@@ -216,6 +219,41 @@ func installChatUIHooks() {
             }
         }
     }
+    hooks.isCinemaChannel = { accountId, peerId in
+        CinemaPreferencesStore.shared.isCinemaChannel(accountId: accountId, peerId: peerId)
+    }
+    hooks.setCinemaChannel = { enabled, accountId, peerId in
+        CinemaPreferencesStore.shared.setCinemaChannel(enabled, accountId: accountId, peerId: peerId)
+    }
+    hooks.makeCinemaChannelController = { context, peerId, onSwitchToChat, onLocateMessage, onDisableCinemaMode in
+        CinemaChannelController(
+            context: context,
+            peerId: peerId,
+            onSwitchToChat: onSwitchToChat,
+            onLocateMessage: onLocateMessage,
+            onDisableCinemaMode: onDisableCinemaMode
+        )
+    }
+    var cinemaHooks = CinemaUIHooks()
+    cinemaHooks.showVideoMessage = { context, message, peerId in
+        if getGalleryViewer() != nil {
+            closeGalleryViewer(false)
+        }
+        showChatGallery(
+            context: context,
+            message: message,
+            nil,
+            nil,
+            type: .alone,
+            reversed: false,
+            chatMode: .history,
+            chatLocation: .peer(peerId)
+        )
+    }
+    cinemaHooks.openPlayerSettings = { window in
+        showPlayerSettings(for: window)
+    }
+    CinemaUIHooks.shared = cinemaHooks
     ChatUIHooks.install(hooks)
 }
 
