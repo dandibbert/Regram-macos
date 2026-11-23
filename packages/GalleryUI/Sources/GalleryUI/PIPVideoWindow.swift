@@ -154,9 +154,13 @@ private final class FloatingVideoSession: NSObject, NSWindowDelegate {
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
             guard let self = self, event.window === self.window else { return event }
             if !(self.window is Window), self.control.genericView.enhancedFinishControlDrag(with: event) {
+                self.handlePointerExited(fromPlayer: false)
                 return nil
             }
             self.snapIfNeeded()
+            if self.presentation == .mini {
+                self.handlePointerExited(fromPlayer: false)
+            }
             return event
         }
         if let message = item.entry.message {
@@ -205,18 +209,34 @@ private final class FloatingVideoSession: NSObject, NSWindowDelegate {
         control.playerShowControls(true)
     }
 
-    private func handlePointerExited() {
+    private func handlePointerExited(fromPlayer: Bool = false) {
         guard dragMonitor == nil else { return }
+        if presentation == .mini {
+            if fromPlayer {
+                control.enhancedHideControlsImmediately()
+                return
+            }
+            let mouse = NSEvent.mouseLocation
+            let inPlayer = window.map { $0.isVisible && NSPointInRect(mouse, $0.frame.insetBy(dx: 1, dy: 1)) } ?? false
+            if !inPlayer {
+                control.enhancedHideControlsImmediately()
+            }
+            return
+        }
         let mouse = NSEvent.mouseLocation
-        let inPlayer = window.map { $0.isVisible && NSPointInRect(mouse, $0.frame) } ?? false
         let inExternal = externalControlsWindow.map { $0.isVisible && !$0.ignoresMouseEvents && NSPointInRect(mouse, $0.frame) } ?? false
         if inExternal {
             control.enhancedCancelControlsHide()
-        } else if inPlayer {
-            control.playerShowControls(true)
-        } else {
-            control.enhancedScheduleControlsHide(after: externalControlsWindow != nil ? 0.4 : 0.3)
+            return
         }
+        if !fromPlayer {
+            let inPlayer = window.map { $0.isVisible && NSPointInRect(mouse, $0.frame.insetBy(dx: 1, dy: 1)) } ?? false
+            if inPlayer {
+                control.playerShowControls(true)
+                return
+            }
+        }
+        control.enhancedScheduleControlsHide(after: externalControlsWindow != nil ? 0.35 : 0.2)
     }
 
     private func defaultExternalControlsOrigin() -> NSPoint {
@@ -467,7 +487,7 @@ private final class FloatingVideoSession: NSObject, NSWindowDelegate {
         }
         root.onMouseEntered = { [weak self] in self?.handlePointerActivity() }
         root.onMouseMoved = { [weak self] in self?.handlePointerActivity() }
-        root.onMouseExited = { [weak self] in self?.handlePointerExited() }
+        root.onMouseExited = { [weak self] in self?.handlePointerExited(fromPlayer: true) }
         next.contentView = root
         control.view.frame = root.bounds
         control.view.autoresizingMask = [.width, .height]

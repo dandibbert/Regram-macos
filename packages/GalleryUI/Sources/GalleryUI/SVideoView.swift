@@ -1685,7 +1685,7 @@ public class SVideoView: NSView {
             if !hide {
                 controls.isHidden = false
             }
-            controls.change(opacity: hide ? 0 : 1, animated: animated, duration: 0.2, timingFunction: .linear, completion: { [weak self] completed in
+            controls.change(opacity: hide ? 0 : 1, animated: animated, duration: hide ? 0.14 : 0.12, timingFunction: .easeOut, completion: { [weak self] completed in
                 if completed {
                     self?.pipControls?.isHidden = hide
                 }
@@ -1789,7 +1789,7 @@ public class SVideoView: NSView {
             return false
         }
         guard let window = window, window.isVisible else { return false }
-        guard NSPointInRect(screenPoint, window.frame) else { return false }
+        guard NSPointInRect(screenPoint, window.frame.insetBy(dx: 1, dy: 1)) else { return false }
         let point = self.convert(window.convertPoint(fromScreen: screenPoint), from: nil)
         if pipControls != nil {
             return !enhancedCanHandleMouse(at: point)

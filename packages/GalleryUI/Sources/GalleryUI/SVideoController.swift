@@ -235,14 +235,17 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
     
     private func updateIdleTimer(after timeoutOverride: TimeInterval? = nil) {
         NSCursor.unhide()
-        let timeout = timeoutOverride ?? PlayerSettingsStore.shared.preferences.controlsHideDelay
+        let defaultTimeout = enhancedPresentation == .mini
+            ? min(PlayerSettingsStore.shared.preferences.controlsHideDelay, 1.0)
+            : PlayerSettingsStore.shared.preferences.controlsHideDelay
+        let timeout = timeoutOverride ?? defaultTimeout
         hideOnIdleDisposable.set((Signal<NoValue, NoError>.complete() |> delay(timeout, queue: Queue.mainQueue())).start(completed: { [weak self] in
             guard let self = self else { return }
             if self.genericView.isInMenu || contextMenuOnScreen() || self.genericView.enhancedControlDragInProgress {
                 return
             }
             if self.genericView.insideControls {
-                self.updateIdleTimer(after: 0.45)
+                self.updateIdleTimer(after: self.enhancedPresentation == .mini ? 0.25 : 0.45)
                 return
             }
             self.hideControls.set(true)
@@ -254,6 +257,15 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
 
     func enhancedScheduleControlsHide(after timeout: TimeInterval) {
         updateIdleTimer(after: timeout)
+    }
+
+    func enhancedHideControlsImmediately() {
+        if genericView.isInMenu || contextMenuOnScreen() || genericView.enhancedControlDragInProgress {
+            return
+        }
+        hideOnIdleDisposable.set(nil)
+        forceHiddenControls = false
+        hideControls.set(true)
     }
 
     func enhancedCancelControlsHide() {
