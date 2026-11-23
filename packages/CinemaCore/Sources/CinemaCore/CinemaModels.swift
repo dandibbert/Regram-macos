@@ -304,6 +304,7 @@ public struct CinemaEpisode: Identifiable, Equatable, Sendable {
 public struct CinemaSeries: Identifiable, Equatable, Sendable {
     public var id: String { seriesKey }
     public let seriesKey: String
+    public let sourceSeriesKeys: Set<String>
     public let franchiseKey: String
     public let title: String
     public let originalTitle: String?
@@ -320,6 +321,7 @@ public struct CinemaSeries: Identifiable, Equatable, Sendable {
 
     public init(
         seriesKey: String,
+        sourceSeriesKeys: Set<String>? = nil,
         franchiseKey: String,
         title: String,
         originalTitle: String?,
@@ -335,6 +337,7 @@ public struct CinemaSeries: Identifiable, Equatable, Sendable {
         metadata: CinemaMetadata?
     ) {
         self.seriesKey = seriesKey
+        self.sourceSeriesKeys = sourceSeriesKeys ?? [seriesKey]
         self.franchiseKey = franchiseKey
         self.title = title
         self.originalTitle = originalTitle
@@ -391,12 +394,19 @@ public struct CinemaSeries: Identifiable, Equatable, Sendable {
         if !isSeries {
             return CinemaFormatting.duration(representativeRecord.duration)
         }
-        if let maxEp = episodes.compactMap(\.episodeNumber).max(), episodes.count == 1 {
-            return "更新至 \(CinemaFormatting.episodeNumber(maxEp)) 集"
+        let numberedEpisodes = episodes.compactMap(\.episodeNumber)
+        let maxEp = numberedEpisodes.max()
+        if episodes.count == 1, let maxEp {
+            return "第 \(CinemaFormatting.episodeNumber(maxEp)) 集"
         }
-        if let maxEp = episodes.compactMap(\.episodeNumber).max(),
-           let total = metadata?.totalEpisodes, total > 0 {
-            return "\(episodes.count)/\(total) 集 · 至 \(CinemaFormatting.episodeNumber(maxEp))"
+        if let total = metadata?.totalEpisodes, total > 1, episodes.count <= total {
+            if episodes.count == total {
+                return "全 \(total) 集"
+            }
+            if let maxEp, Int(maxEp.rounded(.up)) <= total {
+                return "至 \(CinemaFormatting.episodeNumber(maxEp)) / \(total) 集"
+            }
+            return "\(episodes.count)/\(total) 集"
         }
         return "共 \(episodes.count) 集"
     }

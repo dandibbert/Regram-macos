@@ -42,7 +42,7 @@ public actor CinemaMetadataCache {
                 ?? URL(fileURLWithPath: NSTemporaryDirectory())
             self.cacheDirectory = base.appendingPathComponent("RegramCinema", isDirectory: true)
         }
-        self.indexFileURL = self.cacheDirectory.appendingPathComponent("metadata-cache-v1.json")
+        self.indexFileURL = self.cacheDirectory.appendingPathComponent("metadata-cache-v2.json")
     }
 
     private func loadIfNeeded() {
@@ -201,11 +201,20 @@ public actor CinemaMetadataScraper {
 
     private func performScrape(series: CinemaSeries, customQuery: String?, tmdbAPIKey: String) async -> CinemaMetadata? {
         let queries = candidateQueries(for: series, customQuery: customQuery)
+        let referenceTitles = ([customQuery, series.title, series.originalTitle, series.scrapeQuery])
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
         let trimmedTMDB = tmdbAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
 
         var bgmResult: CinemaMetadata?
         for query in queries {
-            if let hit = await scrapeBangumi(query: query, season: series.season, seriesKey: series.seriesKey) {
+            if let hit = await scrapeBangumi(
+                query: query,
+                referenceTitles: referenceTitles,
+                season: series.season,
+                seriesKey: series.seriesKey,
+                allowLooseMatch: customQuery != nil
+            ) {
                 bgmResult = hit
                 break
             }
@@ -261,7 +270,13 @@ public actor CinemaMetadataScraper {
         return list
     }
 
-    private func scrapeBangumi(query: String, season: Int?, seriesKey: String) async -> CinemaMetadata? {
+    private func scrapeBangumi(
+        query: String,
+        referenceTitles: [String],
+        season: Int?,
+        seriesKey: String,
+        allowLooseMatch: Bool
+    ) async -> CinemaMetadata? {
         guard let url = URL(string: "https://api.bgm.tv/v0/search/subjects?limit=8") else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -279,7 +294,15 @@ public actor CinemaMetadataScraper {
             return nil
         }
 
-        let best = pickBestBangumiSubject(decoded.data, query: query, season: season)
+        guard let best = pickBestBangumiSubject(
+            decoded.data,
+            query: query,
+            referenceTitles: referenceTitles,
+            season: season,
+            allowLooseMatch: allowLooseMatch
+        ) else {
+            return nil
+        }
         let episodes = await fetchBangumiEpisodes(subjectId: best.id)
         let title = (best.name_cn?.isEmpty == false) ? best.name_cn! : best.name
         let orig = best.name == title ? nil : best.name
@@ -305,22 +328,63 @@ public actor CinemaMetadataScraper {
         )
     }
 
-    private func pickBestBangumiSubject(_ subjects: [BangumiSubject], query: String, season: Int?) -> BangumiSubject {
-        let normalizedQuery = CinemaTitleParser.normalizeKey(query)
-        return subjects.max { lhs, rhs in
-            scoreBangumiSubject(lhs, normalizedQuery: normalizedQuery, season: season)
-                < scoreBangumiSubject(rhs, normalizedQuery: normalizedQuery, season: season)
-        } ?? subjects[0]
+    private func pickBestBangumiSubject(
+        _ subjects: [BangumiSubject],
+        query: String,
+        referenceTitles: [String],
+        season: Int?,
+        allowLooseMatch: Bool
+    ) -> BangumiSubject? {
+        let normalizedRefs = ([query] + referenceTitles)
+            .map { CinemaTitleParser.normalizeKey($0) }
+            .filter { $0.count >= 2 }
+        var bestSubject: BangumiSubject?
+        var bestTotal = Int.min
+        for subject in subjects {
+            let nameScore = bangumiNameRelevance(subject, normalizedRefs: normalizedRefs)
+            if !allowLooseMatch && nameScore < 25 {
+                continue
+            }
+            let total = nameScore + bangumiBonusScore(subject, season: season)
+            if total > bestTotal {
+                bestTotal = total
+                bestSubject = subject
+            }
+        }
+        return bestSubject
     }
 
-    private func scoreBangumiSubject(_ subject: BangumiSubject, normalizedQuery: String, season: Int?) -> Int {
-        var score = 0
-        let cn = CinemaTitleParser.normalizeKey(subject.name_cn ?? "")
-        let raw = CinemaTitleParser.normalizeKey(subject.name)
-        if cn == normalizedQuery || raw == normalizedQuery { score += 100 }
-        else if cn.contains(normalizedQuery) || normalizedQuery.contains(cn), !cn.isEmpty { score += 50 }
-        else if raw.contains(normalizedQuery) || normalizedQuery.contains(raw), !raw.isEmpty { score += 40 }
+    private func bangumiNameRelevance(_ subject: BangumiSubject, normalizedRefs: [String]) -> Int {
+        let candidates = [subject.name_cn ?? "", subject.name]
+            .map { CinemaTitleParser.normalizeKey($0) }
+            .filter { $0.count >= 2 }
+        var best = 0
+        for ref in normalizedRefs {
+            for cand in candidates {
+                if cand == ref {
+                    best = max(best, 120)
+                } else if (cand.contains(ref) && ref.count >= 3) || (ref.contains(cand) && cand.count >= 3) {
+                    let ratio = Double(min(cand.count, ref.count)) / Double(max(cand.count, ref.count))
+                    best = max(best, Int(45 + ratio * 55))
+                } else {
+                    let refSet = Set(ref)
+                    let candSet = Set(cand)
+                    let common = refSet.intersection(candSet).count
+                    let minCount = min(refSet.count, candSet.count)
+                    if minCount >= 3 {
+                        let overlap = Double(common) / Double(minCount)
+                        if overlap >= 0.65 {
+                            best = max(best, Int(overlap * 45))
+                        }
+                    }
+                }
+            }
+        }
+        return best
+    }
 
+    private func bangumiBonusScore(_ subject: BangumiSubject, season: Int?) -> Int {
+        var score = 0
         if let season {
             let combined = (subject.name_cn ?? "") + " " + subject.name
             let markers = ["第\(season)季", "Season \(season)", "\(season)th Season", "\(season)rd Season", "\(season)nd Season"]

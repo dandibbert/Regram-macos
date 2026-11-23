@@ -106,10 +106,51 @@ final class CinemaCoreTests: XCTestCase {
         let k1 = CinemaTitleParser.parse(caption: r1.caption, fileName: nil).seriesKey
         let k2 = CinemaTitleParser.parse(caption: r2.caption, fileName: nil).seriesKey
         XCTAssertNotEqual(k1, k2)
-        let meta = CinemaMetadata(queryKey: k1, source: .bangumi, externalId: "bgm:999999", title: "统一标题")
-        let catalog = CinemaCatalogBuilder.buildCatalog(from: [r1, r2], metadataMap: [k1: meta, k2: meta])
-        XCTAssertEqual(catalog.series.count, 1)
-        XCTAssertEqual(catalog.series[0].episodes.map(\.episodeNumber), [1, 2])
+        let meta = CinemaMetadata(queryKey: k1, source: .bangumi, externalId: "bgm:999999", title: "统一标题", totalEpisodes: 2)
+        let catalogA = CinemaCatalogBuilder.buildCatalog(from: [r1, r2], metadataMap: [k1: meta, k2: meta])
+        let catalogB = CinemaCatalogBuilder.buildCatalog(from: [r2, r1], metadataMap: [k1: meta, k2: meta])
+        XCTAssertEqual(catalogA.series.count, 1)
+        XCTAssertEqual(catalogA.series[0].seriesKey, catalogB.series[0].seriesKey)
+        XCTAssertTrue(catalogA.series[0].sourceSeriesKeys.contains(k1))
+        XCTAssertTrue(catalogA.series[0].sourceSeriesKeys.contains(k2))
+        XCTAssertEqual(catalogA.series[0].episodes.map(\.episodeNumber), [1, 2])
+        XCTAssertEqual(catalogA.series[0].episodeCountBadge, "全 2 集")
+
+        let overflowMeta = CinemaMetadata(queryKey: k1, source: .bangumi, externalId: "bgm:888888", title: "测试", totalEpisodes: 1)
+        let overflowCatalog = CinemaCatalogBuilder.buildCatalog(from: [r1, r2], metadataMap: [k1: overflowMeta, k2: overflowMeta])
+        XCTAssertEqual(overflowCatalog.series[0].episodeCountBadge, "共 2 集")
+    }
+
+    func testBangumiScraperRejectsIrrelevantFuzzyResult() async {
+        final class GarbageHTTP: CinemaHTTPClient, @unchecked Sendable {
+            func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                let url = request.url!
+                let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                let json = """
+                {
+                  "data": [
+                    {
+                      "id": 197401,
+                      "type": 2,
+                      "name": "ジャックと豆の木",
+                      "name_cn": "杰克与豌豆",
+                      "date": "1974-07-20",
+                      "eps": 1,
+                      "score": 3.0
+                    }
+                  ]
+                }
+                """
+                return (Data(json.utf8), response)
+            }
+        }
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("CinemaRejectCache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let scraper = CinemaMetadataScraper(http: GarbageHTTP(), cache: CinemaMetadataCache(directory: tempDir))
+        let record = CinemaVideoRecord(messageId: 1, peerId: 1, date: 100, caption: "咒术回战 - 05 [1080P]")
+        let series = CinemaCatalogBuilder.buildCatalog(from: [record]).series[0]
+        let meta = await scraper.metadata(for: series)
+        XCTAssertNil(meta)
     }
 
     func testSearchCatalogGroupsScatteredResults() {

@@ -67,23 +67,25 @@ public enum CinemaCatalogBuilder {
         _ records: [CinemaVideoRecord],
         metadataMap: [String: CinemaMetadata]
     ) -> [CinemaSeries] {
+        let orderedRecords = records.sorted { lhs, rhs in
+            if lhs.peerId != rhs.peerId { return lhs.peerId < rhs.peerId }
+            if lhs.namespace != rhs.namespace { return lhs.namespace < rhs.namespace }
+            return lhs.messageId < rhs.messageId
+        }
+
         var buckets: [String: [(CinemaVideoRecord, CinemaParsedTitle)]] = [:]
         var bucketMetadata: [String: CinemaMetadata] = [:]
-        var canonicalKeyByExternalId: [String: String] = [:]
+        var bucketSourceKeys: [String: Set<String>] = [:]
         var seenRecordKeys: Set<String> = []
 
-        for record in records {
+        for record in orderedRecords {
             guard seenRecordKeys.insert(record.uniqueKey).inserted else { continue }
             let parsed = CinemaTitleParser.parse(caption: record.caption, fileName: record.fileName)
             let meta = metadataMap[parsed.seriesKey]
             let targetKey: String
             if let meta {
-                if let existingKey = canonicalKeyByExternalId[meta.externalId] {
-                    targetKey = existingKey
-                } else {
-                    canonicalKeyByExternalId[meta.externalId] = parsed.seriesKey
-                    targetKey = parsed.seriesKey
-                }
+                let effectiveSeason = parsed.season ?? 1
+                targetKey = "ext:\(meta.externalId)#s\(effectiveSeason)"
                 if bucketMetadata[targetKey] == nil {
                     bucketMetadata[targetKey] = meta
                 }
@@ -91,6 +93,8 @@ public enum CinemaCatalogBuilder {
                 targetKey = parsed.seriesKey
             }
             buckets[targetKey, default: []].append((record, parsed))
+            bucketSourceKeys[targetKey, default: []].insert(parsed.seriesKey)
+            bucketSourceKeys[targetKey, default: []].insert(targetKey)
         }
 
         var result: [CinemaSeries] = []
@@ -99,6 +103,7 @@ public enum CinemaCatalogBuilder {
         for (seriesKey, items) in buckets {
             guard let first = items.first else { continue }
             let metadata = bucketMetadata[seriesKey] ?? metadataMap[seriesKey]
+            let sourceKeys = bucketSourceKeys[seriesKey] ?? [seriesKey]
             var episodeBuckets: [String: [CinemaEpisodeVersion]] = [:]
 
             for (record, parsed) in items {
@@ -174,6 +179,7 @@ public enum CinemaCatalogBuilder {
 
             result.append(CinemaSeries(
                 seriesKey: seriesKey,
+                sourceSeriesKeys: sourceKeys,
                 franchiseKey: bestParsed.franchiseKey,
                 title: bestParsed.displayTitle,
                 originalTitle: items.compactMap(\.1.originalTitle).first,

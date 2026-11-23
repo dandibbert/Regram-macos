@@ -117,10 +117,14 @@ public final class CinemaChannelViewModel: ObservableObject {
 
     public var selectedSeries: CinemaSeries? {
         guard let key = selectedSeriesKey else { return nil }
-        if isSearching, let hit = searchCatalog.series.first(where: { $0.seriesKey == key }) {
+        let searchPool = isSearching ? searchCatalog.series : []
+        if let exact = searchPool.first(where: { $0.seriesKey == key || $0.sourceSeriesKeys.contains(key) }) {
+            return exact
+        }
+        if let hit = catalog.series.first(where: { $0.seriesKey == key || $0.sourceSeriesKeys.contains(key) }) {
             return hit
         }
-        return catalog.series.first(where: { $0.seriesKey == key })
+        return nil
     }
 
     public func relatedSeasons(for series: CinemaSeries) -> [CinemaSeries] {
@@ -628,6 +632,11 @@ public final class CinemaChannelViewModel: ObservableObject {
                         if let meta {
                             await MainActor.run {
                                 guard let self else { return }
+                                if let matchedSeries = list.first(where: { $0.seriesKey == key }) {
+                                    for sourceKey in matchedSeries.sourceSeriesKeys {
+                                        self.metadataMap[sourceKey] = meta
+                                    }
+                                }
                                 self.metadataMap[key] = meta
                                 self.rebuildCatalogs()
                                 self.loadRemoteImageIfNeeded(urlString: meta.posterURL)
@@ -655,6 +664,9 @@ public final class CinemaChannelViewModel: ObservableObject {
             )
             self.scrapingKeys.remove(key)
             if let meta {
+                for sourceKey in series.sourceSeriesKeys {
+                    self.metadataMap[sourceKey] = meta
+                }
                 self.metadataMap[key] = meta
                 self.rebuildCatalogs()
                 self.loadRemoteImageIfNeeded(urlString: meta.posterURL)
