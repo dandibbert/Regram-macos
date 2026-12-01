@@ -1106,4 +1106,57 @@ final class TabBarViewTreeTests: XCTestCase {
         XCTAssertEqual(first.containerContentInsets.bottom, 0)
         XCTAssertEqual(second.containerContentInsets.bottom, 0)
     }
+
+    func testDidTapTabForwardsSelectionAndReselectionThroughNavigation() {
+        final class ScrollSpyController: ViewController {
+            var scrollCount = 0
+            override var redirectUserInterfaceCalls: Bool { true }
+            override func scrollup(force: Bool = false) { scrollCount += 1 }
+        }
+
+        let barController = TabBarController()
+        barController.bar = .init(height: 0)
+        let window = Window(contentRect: NSMakeRect(0, 0, 380, 700), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+
+        let chatsRoot = ScrollSpyController()
+        chatsRoot.bar = .init(height: 0)
+        var taps: [Bool] = []
+        var shouldConsume = true
+        chatsRoot.handleTabBarTap = { reselected in
+            taps.append(reselected)
+            return shouldConsume
+        }
+        let navigation = NavigationViewController(chatsRoot, window)
+        navigation.cleanupAfterDeinit = false
+        let contacts = ScrollSpyController()
+        contacts.bar = .init(height: 0)
+
+        let image = testImage(CGSize(width: 24, height: 24))
+        barController.add(tab: TabItem(image: image, selectedImage: image, controller: contacts))
+        barController.add(tab: TabItem(image: image, selectedImage: image, controller: navigation))
+        barController.loadViewIfNeeded(NSMakeRect(0, 0, 380, 700))
+
+        barController.select(index: 1)
+        XCTAssertEqual(taps, [])
+
+        barController.select(index: 0)
+        let tabBar = (barController.view.subviews.compactMap { $0 as? TabBarView }).first!
+        tabBar.beginSelection(at: center(tabBar, 1))
+        tabBar.endSelection(at: center(tabBar, 1))
+        XCTAssertEqual(taps, [false])
+        XCTAssertEqual(chatsRoot.scrollCount, 0)
+
+        tabBar.beginSelection(at: center(tabBar, 1))
+        tabBar.endSelection(at: center(tabBar, 1))
+        XCTAssertEqual(taps, [false, true])
+        XCTAssertEqual(chatsRoot.scrollCount, 0)
+
+        shouldConsume = false
+        tabBar.beginSelection(at: center(tabBar, 1))
+        tabBar.endSelection(at: center(tabBar, 1))
+        XCTAssertEqual(taps, [false, true, true])
+        XCTAssertEqual(chatsRoot.scrollCount, 1)
+    }
 }

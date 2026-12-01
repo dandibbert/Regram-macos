@@ -34,6 +34,44 @@ public struct RegramUpdateRelease: Equatable {
     }
 }
 
+public struct RegramUpdateRepository: Equatable {
+    public let owner: String
+    public let name: String
+
+    public static let defaultFork = RegramUpdateRepository(owner: "dandibbert", name: "Regram-macos")
+
+    public init(owner: String, name: String) {
+        self.owner = owner
+        self.name = name
+    }
+
+    public var latestReleaseAPIURL: URL {
+        URL(string: "https://api.github.com/repos/\(owner)/\(name)/releases/latest")!
+    }
+
+    public var releasesPageURL: URL {
+        URL(string: "https://github.com/\(owner)/\(name)/releases")!
+    }
+
+    public static func fromFeedURL(_ url: URL?) -> RegramUpdateRepository? {
+        guard let url, let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.scheme == "https",
+              components.host == "api.github.com",
+              url.pathComponents.count == 6,
+              url.pathComponents[1] == "repos",
+              url.pathComponents[4] == "releases",
+              url.pathComponents[5] == "latest" else {
+            return nil
+        }
+        let owner = url.pathComponents[2]
+        let name = url.pathComponents[3]
+        guard !owner.isEmpty, !name.isEmpty else {
+            return nil
+        }
+        return RegramUpdateRepository(owner: owner, name: name)
+    }
+}
+
 public enum RegramUpdatePolicy {
     public enum ValidationError: Error, Equatable {
         case invalidRelease
@@ -57,7 +95,7 @@ public enum RegramUpdatePolicy {
         let digest: String?
     }
 
-    public static func release(from data: Data, currentBuild: Int64, architecture: RegramUpdateArchitecture) throws -> RegramUpdateRelease? {
+    public static func release(from data: Data, currentBuild: Int64, architecture: RegramUpdateArchitecture, repository: RegramUpdateRepository = .defaultFork) throws -> RegramUpdateRelease? {
         let release: Release
         do { release = try JSONDecoder().decode(Release.self, from: data) }
         catch { throw ValidationError.invalidRelease }
@@ -78,7 +116,7 @@ public enum RegramUpdatePolicy {
         }
         guard let selected = latest.first(where: { $0.3 == architecture.rawValue }) ?? latest.first(where: { $0.3 == "universal" }) else { throw ValidationError.noCompatibleAsset }
         let asset = selected.0
-        guard let url = URL(string: asset.browser_download_url), let components = URLComponents(url: url, resolvingAgainstBaseURL: false), components.scheme == "https", components.host == "github.com", components.user == nil, components.password == nil, components.port == nil, components.query == nil, components.fragment == nil, url.pathComponents.count == 7, url.pathComponents[1...4].elementsEqual(["RegramDev", "Regram-macos", "releases", "download"]), url.pathComponents[5] == release.tag_name, url.lastPathComponent == asset.name, asset.size > 0 else { throw ValidationError.invalidRelease }
+        guard let url = URL(string: asset.browser_download_url), let components = URLComponents(url: url, resolvingAgainstBaseURL: false), components.scheme == "https", components.host == "github.com", components.user == nil, components.password == nil, components.port == nil, components.query == nil, components.fragment == nil, url.pathComponents.count == 7, url.pathComponents[1...4].elementsEqual([repository.owner, repository.name, "releases", "download"]), url.pathComponents[5] == release.tag_name, url.lastPathComponent == asset.name, asset.size > 0 else { throw ValidationError.invalidRelease }
         guard let digest = asset.digest, digest.hasPrefix("sha256:"), digest.count == 71 else { throw ValidationError.invalidChecksum }
         let hash = String(digest.dropFirst(7)).lowercased()
         guard hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { throw ValidationError.invalidChecksum }

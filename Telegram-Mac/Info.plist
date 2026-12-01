@@ -90,7 +90,7 @@
 	<key>SOURCE</key>
 	<string>${SOURCE}</string>
 	<key>SUFeedURL</key>
-	<string>https://api.github.com/repos/RegramDev/Regram-macos/releases/latest</string>
+	<string>https://api.github.com/repos/dandibbert/Regram-macos/releases/latest</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>SFCompactRounded-Semibold.otf</string>

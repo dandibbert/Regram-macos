@@ -260,7 +260,7 @@ private func appUpdateEntries(state: AppUpdateState, settings: RegramUpdateSetti
     let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") + " (" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") + ") · " + RegramUpdateArchitecture.current.rawValue
     entries.append(.general(sectionId: sectionId, index: index, value: .none, error: nil, identifier: InputDataIdentifier("updates.version"), data: .init(name: updateString("AppUpdate.CurrentVersion"), color: theme.colors.text, type: .context(version), viewType: .firstItem)))
     index += 1
-    entries.append(.general(sectionId: sectionId, index: index, value: .none, error: nil, identifier: InputDataIdentifier("updates.github"), data: .init(name: updateString("AppUpdate.OpenGitHub"), color: theme.colors.text, type: .next, viewType: .lastItem, action: { NSWorkspace.shared.open(URL(string: "https://github.com/RegramDev/Regram-macos/releases")!) })))
+    entries.append(.general(sectionId: sectionId, index: index, value: .none, error: nil, identifier: InputDataIdentifier("updates.github"), data: .init(name: updateString("AppUpdate.OpenGitHub"), color: theme.colors.text, type: .next, viewType: .lastItem, action: { NSWorkspace.shared.open(updateRepository.releasesPageURL) })))
     return entries
 }
 
@@ -444,13 +444,17 @@ private class ExternalUpdateDriver: SUBasicUpdateDriver {
                 guard let self, self.acceptsCallbacks else { return }
                 self.releaseTask = nil
                 let status = (response as? HTTPURLResponse)?.statusCode
+                if error == nil, status == 404 {
+                    self.didNotFindUpdate()
+                    return
+                }
                 guard error == nil, status == 200, let data else {
-                    self.abortUpdateWithError(error ?? updateError(code: status ?? 0, key: status == 404 ? "AppUpdate.InvalidRelease" : "AppUpdate.NetworkError"))
+                    self.abortUpdateWithError(error ?? updateError(code: status ?? 0, key: "AppUpdate.NetworkError"))
                     return
                 }
                 do {
                     let build = Int64(updateHost.bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0") ?? 0
-                    guard let release = try RegramUpdatePolicy.release(from: data, currentBuild: build, architecture: .current) else {
+                    guard let release = try RegramUpdatePolicy.release(from: data, currentBuild: build, architecture: .current, repository: updateRepository) else {
                         self.didNotFindUpdate()
                         return
                     }
@@ -639,8 +643,13 @@ func updateAppIfNeeded() {
 }
 
 
+private var updateRepository: RegramUpdateRepository {
+    let rawFeedURL = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String
+    return RegramUpdateRepository.fromFeedURL(rawFeedURL.flatMap(URL.init(string:))) ?? .defaultFork
+}
+
 private var updateFeedURL: URL {
-    URL(string: "https://api.github.com/repos/RegramDev/Regram-macos/releases/latest")!
+    updateRepository.latestReleaseAPIURL
 }
 
 private func makeUpdateDriver() -> ExternalUpdateDriver {

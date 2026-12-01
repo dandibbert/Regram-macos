@@ -809,6 +809,24 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
 
     
     private let filterDisposable = MetaDisposable()
+    private struct DockUnreadTarget {
+        let generation: Int
+        let filter: ChatListFilter
+        let index: ChatListIndex
+        var requestedIndex: Bool
+
+        var peerId: PeerId {
+            return index.messageIndex.id.peerId
+        }
+    }
+    private var dockUnreadBadgeCount: Int32?
+    private var dockUnreadNavigator = DockUnreadNavigator()
+    private var dockUnreadGeneration = 0
+    private var dockUnreadPending = false
+    private var dockUnreadQueuedTaps = 0
+    private var pendingDockUnreadTarget: DockUnreadTarget?
+    private let dockUnreadBadgeDisposable = MetaDisposable()
+    private let dockUnreadDisposable = MetaDisposable()
     
 
     
@@ -1484,6 +1502,16 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
             break
         }
         
+        self.handleTabBarTap = { [weak self] reselected in
+            return self?.handleDockUnreadTabTap(reselected: reselected) ?? false
+        }
+        self.dockUnreadBadgeDisposable.set((renderedTotalUnreadCount(accountManager: context.sharedContext.accountManager, postbox: context.account.postbox) |> deliverOnMainQueue).start(next: { [weak self] count, _ in
+            guard let self else { return }
+            self.dockUnreadBadgeCount = count
+            if count == 0 {
+                self.resetDockUnreadNavigation()
+            }
+        }))
     }
     
     public func collapseOrExpandArchive() {
@@ -1559,6 +1587,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         }
         
         self.afterTransaction(transition)
+        self.resolvePendingDockUnreadTransition(result)
                 
         switch self.mode {
         case .folder:
@@ -2011,6 +2040,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
     
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        self.resetDockUnreadNavigation()
         context.window.removeAllHandlers(for: self)
         context.window.removeAllHandlers(for: genericView.tableView)
         
@@ -2031,6 +2061,8 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         reorderDisposable.dispose()
         globalPeerDisposable.dispose()
         filterDisposable.dispose()
+        dockUnreadBadgeDisposable.dispose()
+        dockUnreadDisposable.dispose()
         suggestAutoarchiveDisposable.dispose()
         downloadsDisposable.dispose()
         removalUndoDisposable.dispose()
@@ -2272,6 +2304,155 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
             }
         }
         return true
+    }
+
+    private func handleDockUnreadTabTap(reselected: Bool) -> Bool {
+        guard self.canJumpToDockUnread(), self.dockUnreadBadgeCount != 0 else {
+            self.resetDockUnreadNavigation()
+            return false
+        }
+        if self.dockUnreadPending {
+            self.dockUnreadQueuedTaps = min(self.dockUnreadQueuedTaps + 1, 8)
+            return true
+        }
+
+        let current = self.filterValue.filter
+        let available = DockUnreadNavigator.visibleFilters(tabs: self.filterValue.tabs, current: current, isPremium: self.context.isPremium, defaultLimit: self.context.premiumLimits.dialog_filters_limit_default)
+        guard !available.isEmpty else {
+            return false
+        }
+
+        let folders = self.dockUnreadNavigator.orderedFolders(from: available, current: current)
+        self.dockUnreadPending = true
+        self.dockUnreadGeneration &+= 1
+        let generation = self.dockUnreadGeneration
+        let account = self.context.account
+        let hiddenSavedPeerId: PeerId? = RegramPreferences.shared.settings(accountId: self.context.peerId.toInt64())["features.hideSavedAndArchivedMessagesInList"].bool ? self.context.peerId : nil
+
+        let signal = combineLatest(
+            appNotificationSettings(accountManager: self.context.sharedContext.accountManager) |> take(1),
+            communityFilterCategories(account: account) |> take(1),
+            PendingChatRemovals.get(self.context).hiddenPeerIds |> take(1)
+        )
+        |> mapToSignal { settings, communityCategories, pendingRemovals -> Signal<[[ChatListIndex]], NoError> in
+            let predicates = folders.map { chatListFilterPredicate(for: $0, communityCategories: communityCategories) }
+            return account.postbox.transaction { transaction in
+                return transaction.dockUnreadChatListIndices(filters: predicates, includeTags: settings.totalUnreadCountIncludeTags, includePeer: { peer in
+                    if let hiddenSavedPeerId, peer.id == hiddenSavedPeerId {
+                        return false
+                    }
+                    if pendingRemovals.contains(peer.id) {
+                        return false
+                    }
+                    if let community = peer as? TelegramCommunity {
+                        return community.collapsedInDialogs == true
+                    }
+                    return true
+                })
+            }
+        }
+        |> deliverOnMainQueue
+
+        self.dockUnreadDisposable.set(signal.start(next: { [weak self] lists in
+            guard let self, self.dockUnreadGeneration == generation else { return }
+            let stillCurrent = self.filterValue.filter
+            let stillAvailable = DockUnreadNavigator.visibleFilters(tabs: self.filterValue.tabs, current: stillCurrent, isPremium: self.context.isPremium, defaultLimit: self.context.premiumLimits.dialog_filters_limit_default)
+            guard self.canJumpToDockUnread(), self.view.window != nil, current.id == stillCurrent.id, stillAvailable.map(\.id) == available.map(\.id) else {
+                self.resetDockUnreadNavigation()
+                return
+            }
+
+            guard let target = self.dockUnreadNavigator.nextDestination(folders: folders, lists: lists) else {
+                self.resetDockUnreadNavigation()
+                if reselected {
+                    self.scrollup()
+                }
+                return
+            }
+
+            if target.folder.id == stillCurrent.id, let item = self.findDockUnreadRowItem(peerId: target.index.messageIndex.id.peerId) {
+                self.completeDockUnreadNavigation(folder: target.folder, item: item)
+                return
+            }
+
+            let needsFolderSwitch = target.folder.id != stillCurrent.id
+            self.pendingDockUnreadTarget = DockUnreadTarget(generation: generation, filter: target.folder, index: target.index, requestedIndex: !needsFolderSwitch)
+            if needsFolderSwitch {
+                self.updateFilter { $0.withUpdatedFilter(target.folder) }
+            } else {
+                self.updateFilter { $0.withUpdatedRequest(.Index(.chatList(target.index), nil), removeAnimation: true).withUpdatedIsTop(false) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self, self.dockUnreadGeneration == generation, self.dockUnreadPending else { return }
+                self.resetDockUnreadNavigation()
+            }
+        }))
+        return true
+    }
+
+    private func resolvePendingDockUnreadTransition(_ result: ChatListRenderedTransition) {
+        guard let pending = self.pendingDockUnreadTarget else { return }
+        guard pending.generation == self.dockUnreadGeneration, self.canJumpToDockUnread(), self.view.window != nil else {
+            self.resetDockUnreadNavigation()
+            return
+        }
+        guard result.filterData.filter.id == pending.filter.id else {
+            return
+        }
+        if let item = self.findDockUnreadRowItem(peerId: pending.peerId) {
+            self.pendingDockUnreadTarget = nil
+            self.completeDockUnreadNavigation(folder: pending.filter, item: item)
+        } else if !pending.requestedIndex, (result.list.hasEarlier || result.list.hasLater) {
+            self.pendingDockUnreadTarget?.requestedIndex = true
+            self.updateFilter { $0.withUpdatedRequest(.Index(.chatList(pending.index), nil), removeAnimation: true).withUpdatedIsTop(false) }
+        } else {
+            self.resetDockUnreadNavigation()
+        }
+    }
+
+    private func completeDockUnreadNavigation(folder: ChatListFilter, item: ChatListRowItem) {
+        guard let peerId = item.peerId else {
+            self.resetDockUnreadNavigation()
+            return
+        }
+        self.dockUnreadPending = false
+        self.dockUnreadNavigator.recordSelection(folderId: folder.id, peerId: peerId)
+        self.genericView.tableView.scroll(to: .center(id: item.stableId, innerId: nil, animated: true, focus: .init(focus: true), inset: 0))
+        if self.dockUnreadQueuedTaps > 0 {
+            self.dockUnreadQueuedTaps -= 1
+            _ = self.handleDockUnreadTabTap(reselected: true)
+        }
+    }
+
+    private func findDockUnreadRowItem(peerId: PeerId) -> ChatListRowItem? {
+        var matched: ChatListRowItem?
+        self.genericView.tableView.enumerateItems { item -> Bool in
+            guard let row = item as? ChatListRowItem, row.groupId == .root, row.peerId == peerId else {
+                return true
+            }
+            if case .ad = row.pinnedType {
+                return true
+            }
+            matched = row
+            return false
+        }
+        return matched
+    }
+
+    private func canJumpToDockUnread() -> Bool {
+        guard self.mode == .plain, self.searchSection == nil, self.genericView.searchView.state != .Focus else {
+            return false
+        }
+        return self.navigationController?.controller === self
+    }
+
+    private func resetDockUnreadNavigation() {
+        self.dockUnreadGeneration &+= 1
+        self.dockUnreadPending = false
+        self.dockUnreadQueuedTaps = 0
+        self.pendingDockUnreadTarget = nil
+        self.dockUnreadDisposable.set(nil)
+        self.dockUnreadNavigator.reset()
     }
   
 }

@@ -5,7 +5,7 @@ import XCTest
 final class RegramUpdatePolicyTests: XCTestCase {
     private func release(names: [String], digest: String? = "sha256:" + String(repeating: "a", count: 64), url: String? = nil, draft: Bool = false, prerelease: Bool = false, size: Int64 = 1024, state: String = "uploaded") throws -> Data {
         let assets: [[String: Any]] = names.map { name in
-            var asset: [String: Any] = ["name": name, "browser_download_url": url ?? "https://github.com/RegramDev/Regram-macos/releases/download/v283370/" + name, "size": size, "state": state]
+            var asset: [String: Any] = ["name": name, "browser_download_url": url ?? "https://github.com/dandibbert/Regram-macos/releases/download/v283370/" + name, "size": size, "state": state]
             if let digest { asset["digest"] = digest }
             return asset
         }
@@ -48,10 +48,17 @@ final class RegramUpdatePolicyTests: XCTestCase {
     func testWrongArchitectureAndUntrustedDownloadsAreRejected() throws {
         let name = "Regram-13.1.0-283370-arm64.dmg"
         XCTAssertThrowsError(try RegramUpdatePolicy.release(from: release(names: [name]), currentBuild: 283369, architecture: .x86_64))
-        let validURL = "https://github.com/RegramDev/Regram-macos/releases/download/v283370/" + name
-        for url in ["http://github.com/RegramDev/Regram-macos/releases/download/v283370/" + name, "https://github.com/other/Regram-macos/releases/download/v283370/" + name, "https://example.com/" + name, "https://github.com/RegramDev/Regram-macos/releases/download/old/" + name, validURL + "?token=other", validURL + "#fragment", "https://user@github.com/RegramDev/Regram-macos/releases/download/v283370/" + name, "https://github.com:443/RegramDev/Regram-macos/releases/download/v283370/" + name, validURL.replacingOccurrences(of: name, with: "Regram.dmg")] {
+        let validURL = "https://github.com/dandibbert/Regram-macos/releases/download/v283370/" + name
+        for url in ["http://github.com/dandibbert/Regram-macos/releases/download/v283370/" + name, "https://github.com/RegramDev/Regram-macos/releases/download/v283370/" + name, "https://example.com/" + name, "https://github.com/dandibbert/Regram-macos/releases/download/old/" + name, validURL + "?token=other", validURL + "#fragment", "https://user@github.com/dandibbert/Regram-macos/releases/download/v283370/" + name, "https://github.com:443/dandibbert/Regram-macos/releases/download/v283370/" + name, validURL.replacingOccurrences(of: name, with: "Regram.dmg")] {
             XCTAssertThrowsError(try RegramUpdatePolicy.release(from: release(names: [name], url: url), currentBuild: 283369, architecture: .arm64))
         }
+    }
+
+    func testRepositoryParsesFromFeedURL() throws {
+        let parsed = RegramUpdateRepository.fromFeedURL(URL(string: "https://api.github.com/repos/dandibbert/Regram-macos/releases/latest"))
+        XCTAssertEqual(parsed, .defaultFork)
+        XCTAssertNil(RegramUpdateRepository.fromFeedURL(URL(string: "https://example.com/repos/dandibbert/Regram-macos/releases/latest")))
+        XCTAssertNil(RegramUpdateRepository.fromFeedURL(URL(string: "https://api.github.com/repos/dandibbert/Regram-macos/releases")))
     }
 
     func testMissingOrInvalidChecksumsAreRejected() throws {

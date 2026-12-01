@@ -632,6 +632,8 @@ open class ViewController : NSObject {
     open var redirectUserInterfaceCalls: Bool {
         return false
     }
+
+    open var handleTabBarTap: ((Bool) -> Bool)?
     
     public var backgroundColor: NSColor {
         set {

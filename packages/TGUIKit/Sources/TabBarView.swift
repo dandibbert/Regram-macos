@@ -3,6 +3,13 @@ import Cocoa
 public protocol TabViewDelegate: AnyObject {
     func didChange(selected item: TabItem, index: Int)
     func scrollup()
+    func didTapTab(_ item: TabItem, index: Int, reselected: Bool) -> Bool
+}
+
+public extension TabViewDelegate {
+    func didTapTab(_ item: TabItem, index: Int, reselected: Bool) -> Bool {
+        return false
+    }
 }
 
 struct FloatingTabBarLayout {
@@ -590,10 +597,12 @@ public class TabBarView: View {
     }
 
     private func activate(index: Int) {
-        if index == selectedIndex {
-            delegate?.scrollup()
-        } else {
+        let reselected = index == selectedIndex
+        if !reselected {
             setSelectedIndex(index, respondToDelegate: true, animated: true)
+        }
+        if delegate?.didTapTab(tabs[index], index: index, reselected: reselected) != true, reselected {
+            delegate?.scrollup()
         }
     }
 
@@ -683,13 +692,16 @@ public class TabBarView: View {
         }
         let index = Int((self.gesture ?? gesture).position.rounded())
         finishGesture(reorderTransition: reorderTransition)
-        if index == selectedIndex {
+        let reselected = index == selectedIndex
+        if reselected {
             updateSelection(animated: true)
-            delegate?.scrollup()
         } else {
             selectedIndex = index
             updateSelection(animated: true, playSelectedItem: gesture.isDragging)
             delegate?.didChange(selected: tabs[index], index: index)
+        }
+        if delegate?.didTapTab(tabs[index], index: index, reselected: reselected) != true, reselected {
+            delegate?.scrollup()
         }
     }
 

@@ -184,6 +184,10 @@ public class TabBarController: ViewController, TabViewDelegate {
     public func scrollup() {
         current?.scrollup()
     }
+
+    public func didTapTab(_ item: TabItem, index: Int, reselected: Bool) -> Bool {
+        return item.controller.handleTabBarTap?(reselected) ?? false
+    }
     
     public func control(for index: Int) -> Control {
         return self.genericView.tabView.control(for: index)

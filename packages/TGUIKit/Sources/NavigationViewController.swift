@@ -1722,6 +1722,15 @@ open class NavigationViewController: ViewController, CALayerDelegate,CAAnimation
         }
     }
     
+    open override var handleTabBarTap: ((Bool) -> Bool)? {
+        get {
+            return super.handleTabBarTap ?? (controller.redirectUserInterfaceCalls ? controller.handleTabBarTap : nil)
+        }
+        set {
+            super.handleTabBarTap = newValue
+        }
+    }
+
     open override func scrollup(force: Bool = false) {
         super.scrollup()
         if controller.redirectUserInterfaceCalls {
