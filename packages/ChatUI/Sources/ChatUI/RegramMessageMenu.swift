@@ -12,6 +12,7 @@ import AlertsUI
 import LocalAnimations
 import RegramCore
 import RegramServices
+import RegramUI
 import ChatHistoryModel
 import MessageUtils
 
@@ -142,8 +143,8 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
         if let makeModal = ChatUIHooks.shared.makeForwardMessagesWithoutQuoteShareModal {
             let action = interaction.captureDeferredSendAction()
             result.append(ContextMenuItem(menuTitle("menu.forwardNoQuote"), handler: {
-                guard action.takeIfCurrent() else { return }
-                showModal(with: makeModal(context, messages, interaction.getMessages), for: context.window)
+                guard action.takeIfCurrent(), let modal = makeModal(context, messages, interaction.getMessages) else { return }
+                showModal(with: modal, for: context.window)
             }, itemImage: MenuAnimation.menu_forward.value).regramAction(.forwardNoQuote))
         }
         if message.id.peerId != context.peerId {
@@ -176,6 +177,25 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
         result.append(ContextMenuItem(menuTitle("transcription.tasks"), handler: {
             if let controller = FeatureNavigationHooks.shared.makeRegramController(context, "transcriptionTasks") { context.bindings.rootNavigation().push(controller) }
         }, itemImage: MenuAnimation.menu_show_info.value))
+    }
+    if settings["messageSummaryEnabled"].bool,
+       !protected,
+       message.id.peerId.namespace != Namespaces.Peer.SecretChat,
+       !regramSummaryExportableMessages(messages).isEmpty {
+        result.append(ContextMenuItem(menuTitle("Summary.Action"), handler: { [weak interaction] in
+            let selectedIds = interaction?.presentation.selectionState?.selectedIds ?? []
+            if selectedIds.count > 1, selectedIds.contains(message.id), let interaction {
+                let _ = (interaction.getMessages(Array(selectedIds), false) |> deliverOnMainQueue).start(next: { loaded in
+                    let exportable = regramSummaryExportableMessages(loaded)
+                    let target = exportable.isEmpty ? messages : exportable
+                    if let controller = RegramMessageSummaryController(context: context, messages: target, permitsTimeRange: true) {
+                        context.bindings.rootNavigation().push(controller)
+                    }
+                })
+            } else if let controller = RegramMessageSummaryController(context: context, messages: messages) {
+                context.bindings.rootNavigation().push(controller)
+            }
+        }, itemImage: MenuAnimation.menu_collapse.value))
     }
     if !protected, message.id.peerId.namespace != Namespaces.Peer.SecretChat, let url = regramMessageWebURL(message) {
         result.append(ContextMenuItem(menuTitle("webTranslation.action"), handler: {

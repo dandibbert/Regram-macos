@@ -14,7 +14,6 @@ import TelegramContext
 import TelegramUtils
 import ChatModeTypes
 import ChatHistoryModel
-import GeneralRows
 import LocalAnimations
 import TelegramMediaUtils
 import TelegramMedia
@@ -250,18 +249,12 @@ public class MGalleryExternalVideoItem: MGalleryItem {
                         player.seek(to: CMTimeMake(value: Int64(strongSelf.startTime * 1000.0), timescale: 1000))
                     }
                 }
-                let controls = ObjcUtils.findElements(byClass: "AVMovableView", in: view).first
-                if let controls = controls, let pip = strongSelf.pipButton {
-                    controls.addSubview(pip)
-                    view.needsLayout = true
-                }
             }
         }))
     
     }
     
     private var _cachedView: VideoPlayerView?
-    private var pipButton: ImageButton?
     
     public override func toggleFullScreen() {
         if let view = _cachedView {
@@ -312,6 +305,7 @@ public class MGalleryExternalVideoItem: MGalleryItem {
         
     }
     private var isPausedGlobalPlayer: Bool = false
+    private weak var activeView: VideoPlayerView?
     
     public override func appear(for view: NSView?) {
         super.appear(for: view)
@@ -319,6 +313,9 @@ public class MGalleryExternalVideoItem: MGalleryItem {
         pausepip()
         
         isPausedGlobalPlayer = GalleryHooks.shared.pauseGlobalAudio(context)
+        if let playerView = view as? VideoPlayerView {
+            activeView = playerView
+        }
         
         if let view = view as? AVPlayerView {
             if let player = view.player {
@@ -339,11 +336,13 @@ public class MGalleryExternalVideoItem: MGalleryItem {
     public override func disappear(for view: NSView?) {
         super.disappear(for: view)
         if isPausedGlobalPlayer {
+            isPausedGlobalPlayer = false
             GalleryHooks.shared.resumeGlobalAudio(context)
         }
-        if let view = view as? VideoPlayerView, !view.isPip {
+        if let view = (view as? VideoPlayerView) ?? activeView, !view.isPip {
             view.player?.pause()
         }
+        activeView = nil
         playAfter = false
     }
     

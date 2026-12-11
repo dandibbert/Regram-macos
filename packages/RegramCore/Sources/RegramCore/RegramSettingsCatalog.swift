@@ -2,7 +2,9 @@ import Foundation
 
 public enum RegramSettingsScope {
     public static let includesNotifications = false
-    public static let includesUpdates = true
+    public static var includesUpdates: Bool {
+        Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool != true
+    }
 }
 
 public struct RegramSettingsSearchQuery {
@@ -44,10 +46,10 @@ public struct RegramSettingsCatalogEntry {
     public var pageTitleKey: String {
         if page.hasPrefix("pro.") { return "Settings.ProCategory." + page.dropFirst(4) }
         if page.hasPrefix("settings.") { return "Settings.ProCategory." + category.rawValue }
-        return ["inlineBots": "features.InlineBots.Title", "groupProfile": "features.GroupProfileSettings", "startupFolder": "features.ChatListStartupFolder", "networkPolicy": "NetworkPolicy.Title", "bottomBar": "RG.BottomBarLayout", "llm": "LLMTranslation.Title", "stt": "RG.STTSettings", "updates": "AppUpdate.Title", "linkPreview": "LinkPreview.Repair", "antiFeatures": "AntiFeatures.Header", "revokedMarker": "RevokedMarker.Title", "ghostMode": "Ghost.Header", "backup": "Backup.Title", "diagnostics": "Diagnostics.Title", "datacenters": "Diagnostics.DC.Title", "bookmarks": "Bookmarks.Title", "chatPreferences": "ChatPreferences.Title", "localGifts": "Showroom.Title"][page] ?? "Settings.Pro.Title"
+        return ["inlineBots": "features.InlineBots.Title", "groupProfile": "features.GroupProfileSettings", "startupFolder": "features.ChatListStartupFolder", "networkPolicy": "NetworkPolicy.Title", "bottomBar": "RG.BottomBarLayout", "llm": "LLMTranslation.Title", "stt": "RG.STTSettings", "summary": "Summary.Title", "updates": "AppUpdate.Title", "linkPreview": "LinkPreview.Repair", "antiFeatures": "AntiFeatures.Header", "revokedMarker": "RevokedMarker.Title", "ghostMode": "Ghost.Header", "backup": "Backup.Title", "diagnostics": "Diagnostics.Title", "datacenters": "Diagnostics.DC.Title", "bookmarks": "Bookmarks.Title", "chatPreferences": "ChatPreferences.Title", "localGifts": "Showroom.Title"][page] ?? "Settings.Pro.Title"
     }
     public func alternate(language: String) -> [String] {
-        let pageContext = ["llm": "LLM OpenAI Anthropic 大模型", "stt": "STT ASR OpenAI Whisper 自定义识别 自訂辨識"]
+        let pageContext = ["llm": "LLM OpenAI Anthropic 大模型", "stt": "STT ASR OpenAI Whisper 自定义识别 自訂辨識", "summary": "LLM OpenAI Anthropic Summary Summarize 总结 摘要"]
         let aliases = (RegramSettingsCatalog.aliases[key] ?? []) + [pageContext[page] ?? ""]
         return ["Reza Pro", "Regram Pro", title(language: language), title(language: "en"), regramLocalizedString(pageTitleKey, languageCode: language), regramLocalizedString(pageTitleKey, languageCode: "en"), keywords, key] + aliases.map { $0.contains(".") ? regramLocalizedString($0, languageCode: language) : $0 }
     }
@@ -60,7 +62,7 @@ public enum RegramSettingsCatalog {
         let value = page.hasPrefix("settings.") ? String(page.dropFirst(9)) : page
         if ["messageActions", "chatList", "folders", "bookmarks", "startupFolder"].contains(value) { return .messages }
         if ["input", "inlineBots"].contains(value) { return .input }
-        if ["translation", "llm", "stt"].contains(value) { return .translation }
+        if ["translation", "llm", "stt", "summary"].contains(value) { return .translation }
         if ["privacy", "stories", "app", "antiFeatures", "revokedMarker", "ghostMode", "hiddenUsers", "antiRevokeChats", "revokedMessages"].contains(value) { return .privacy }
         if ["media", "photos", "stickers", "recording", "linkPreview"].contains(value) { return .media }
         if ["appearance", "profiles", "groupProfile", "bottomBar"].contains(value) { return .appearance }
@@ -151,7 +153,7 @@ public enum RegramSettingsCatalog {
         .init("settings.messageActions", "messageDoubleTapActionWithoutEditPermission", "setting.messageDoubleTapActionWithoutEditPermission", keywords: "double click double tap edit unavailable 双击 不可编辑 雙擊 無法編輯 按兩下 點兩下"),
         .init("settings.messageActions", "contextMenuOrder", "Settings.ContextMenu.Customize"),
         .init("settings.app", "hideChannelBottomButton", "Settings.showChannelBottomButton"),
-        .init("settings.appearance", "wideChannelPosts", "Settings.wideChannelPosts"),
+        .init("settings.messageActions", "wideChannelPosts", "Settings.wideChannelPosts"),
         .init("settings.messageActions", "secondsInMessages", "Settings.secondsInMessages"),
         .init("settings.messageActions", "alignOwnMessagesLeft", "setting.alignOwnMessagesLeft", keywords: "left align outgoing own messages group fullscreen 左侧 左側 左对齐 靠左 自己 消息 全屏 群组 群組"),
         .init("settings.messageActions", "showMessageId", "Settings.ShowMessageId"),
@@ -201,6 +203,7 @@ public enum RegramSettingsCatalog {
         .init("pro.messages", "chatListSettings", "Settings.Category.chatList"),
         .init("pro.messages", "folderSettings", "Settings.Category.folders"),
         .init("pro.translation", "translationSettings", "Settings.Category.translation"),
+        .init("pro.translation", "summarySettings", "Summary.Title"),
         .init("pro.translation", "transcriptionSettings", "Settings.Category.transcription"),
         .init("pro.media", "photoSettings", "Settings.Category.photos"),
         .init("pro.media", "stickerSettings", "Settings.Category.stickers"),

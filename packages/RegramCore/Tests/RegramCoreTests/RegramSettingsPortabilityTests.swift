@@ -160,18 +160,22 @@ final class RegramSettingsPortabilityTests: XCTestCase {
         }
     }
 
-    func testExportsOwnMessageAlignmentAndIgnoresRetiredSummarySettings() throws {
+    func testExportsOwnMessageAlignmentAndSummarySettings() throws {
         var settings = RegramAccountSettings()
         settings["alignOwnMessagesLeft"] = .bool(true)
-        let backup = RegramSettingsBackup(settings: settings, categories: [.messages])
+        settings["messageSummaryEnabled"] = .bool(true)
+        settings["summaryLLMModel"] = .string("summary-model")
+        let backup = RegramSettingsBackup(settings: settings, categories: [.messages, .translation])
         let restored = try RegramSettingsBackup.decode(backup.encoded()).applying(to: RegramAccountSettings())
         XCTAssertTrue(restored["alignOwnMessagesLeft"].bool)
-        XCTAssertNil(RegramSettingsRoute(url: URL(string: "tg://rg/settings?page=summary")!))
+        XCTAssertTrue(restored["messageSummaryEnabled"].bool)
+        XCTAssertEqual(restored["summaryLLMModel"].string, "summary-model")
+        XCTAssertEqual(RegramSettingsRoute(url: URL(string: "tg://rg/settings?page=summary")!)?.page, "summary")
         let legacy = Data("""
         {"version":1,"createdAt":"2026-10-26T00:00:00Z","values":{"messageSummaryEnabled":true,"summaryLLMModel":"old-model","alignOwnMessagesLeft":true}}
         """.utf8)
         let imported = try RegramSettingsBackup.decode(legacy)
-        XCTAssertEqual(imported.values, ["alignOwnMessagesLeft": .bool(true)])
+        XCTAssertEqual(imported.values, ["messageSummaryEnabled": .bool(true), "summaryLLMModel": .string("old-model"), "alignOwnMessagesLeft": .bool(true)])
     }
 
     func testSearchFindsOneLinkPreviewRepairAndOmitsRetiredIOSAliases() {

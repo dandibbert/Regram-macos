@@ -99,7 +99,7 @@ func regramSaveStoryMedia(context: any AccountContextProtocol, file: TelegramMed
             guard !cancelled.with({ $0 }), isCurrent() else { notifyFinished(); return }
             guard allowed else {
                 notifyFinished()
-                alert(for: context.window, info: strings().unknownError)
+                alert(for: context.window, info: L.unscoped.unknownError)
                 return
             }
             let panel = NSSavePanel()
@@ -113,17 +113,17 @@ func regramSaveStoryMedia(context: any AccountContextProtocol, file: TelegramMed
                     guard !cancelled.with({ $0 }) else { notifyFinished(); return }
                     guard allowed else {
                         notifyFinished()
-                        alert(for: context.window, info: strings().unknownError)
+                        alert(for: context.window, info: L.unscoped.unknownError)
                         return
                     }
-                    let source = URL(fileURLWithPath: data.path).resolvingSymlinksInPath()
+                    let sourcePath = data.storagePath
                     DispatchQueue.global(qos: .userInitiated).async {
                         let manager = FileManager.default
                         do {
                             let replacementDir = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true)
                             defer { try? manager.removeItem(at: replacementDir) }
                             let temporary = replacementDir.appendingPathComponent(destination.lastPathComponent)
-                            try manager.copyItem(at: source, to: temporary)
+                            try MediaBoxContent.copyItem(atPath: sourcePath, toPath: temporary.path)
                             if (try? manager.attributesOfItem(atPath: destination.path)) != nil {
                                 _ = try manager.replaceItemAt(destination, withItemAt: temporary)
                             } else {
@@ -143,7 +143,7 @@ func regramSaveStoryMedia(context: any AccountContextProtocol, file: TelegramMed
     }, error: { _ in
         notifyFinished()
         guard !cancelled.with({ $0 }), isCurrent() else { return }
-        alert(for: context.window, info: strings().unknownError)
+        alert(for: context.window, info: L.unscoped.unknownError)
     }))
     return ActionDisposable {
         _ = cancelled.swap(true)

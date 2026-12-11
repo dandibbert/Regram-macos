@@ -5,6 +5,19 @@ import TelegramMedia
 import Postbox
 import TelegramCore
 import TelegramContext
+import TelegramUtils
+import ChatModeTypes
+import ChatHistoryModel
+import LocalAnimations
+import TelegramMediaUtils
+import AvatarUI
+import MessageUtils
+import InstantPageUI
+import SecureIdUtils
+import ColorPalette
+import InAppSettings
+import FoundationUtils
+import ObjcUtils
 import EnhancedMediaPlayer
 
 public enum PictureInPictureControlMode {
@@ -15,7 +28,6 @@ public enum PictureInPictureControlMode {
 public protocol PictureInPictureControl {
     func pause()
     func play()
-    func didEnter()
     func didExit()
     func isPlaying() -> Bool
     var view: NSView { get }
@@ -820,11 +832,13 @@ public func pausepip() {
     }
 }
 
+func shouldResumePip(forcePaused: Bool, isPlaying: Bool) -> Bool {
+    return forcePaused && !isPlaying
+}
+
 public func playPipIfNeeded() {
-    if let session = floatingVideoSession, session.forcePaused {
+    if let session = floatingVideoSession, shouldResumePip(forcePaused: session.forcePaused, isPlaying: session.control.isPlaying()) {
         session.forcePaused = false
-        if !session.control.isPlaying() {
-            session.control.play()
-        }
+        session.control.play()
     }
 }

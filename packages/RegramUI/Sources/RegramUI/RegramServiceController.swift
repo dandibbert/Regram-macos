@@ -5,27 +5,36 @@ import TelegramContext
 import TelegramTheme
 import Postbox
 import InputDataUI
-import GeneralRows
 import AlertsUI
 import RegramCore
 import RegramServices
 
 public enum RegramServicePurpose: Equatable {
-    case translation, transcription
+    case translation, transcription, summary
 
     var credentialPurpose: RegramCredentialPurpose {
-        self == .translation ? .translation : .transcription
+        switch self {
+        case .translation: return .translation
+        case .transcription: return .transcription
+        case .summary: return .summary
+        }
     }
 
     var configurationRevisionKey: String {
-        self == .translation ? "translationConfigurationRevision" : "transcriptionConfigurationRevision"
+        switch self {
+        case .translation: return "translationConfigurationRevision"
+        case .transcription: return "transcriptionConfigurationRevision"
+        case .summary: return "summaryConfigurationRevision"
+        }
     }
 }
 
 private struct ServiceDraft: Equatable {
+    var enabled: Bool = false
     var fields: [String: String]
     var format: String
     var temperatureTenths: Int64
+    var chunkMaxBytes: Int64
     var useContext: Bool
     var transcriptionBackend: String
     var models: [String] = []
@@ -55,16 +64,30 @@ private func regramServiceErrorDescription(_ error: Error) -> String {
 public func RegramServiceController(context: any AccountContextProtocol, purpose: RegramServicePurpose, focusSetting: String? = nil) -> InputDataController {
     let accountId = context.peerId.toInt64()
     let settings = RegramPreferences.shared.settings(accountId: accountId)
-    let page = purpose == .translation ? "llm" : "stt"
+    let page: String
+    let prefix: String
+    let suffixes: [String]
+    switch purpose {
+    case .translation:
+        page = "llm"
+        prefix = "translationLLM"
+        suffixes = ["BaseURL", "Model", "Prompt"]
+    case .transcription:
+        page = "stt"
+        prefix = "stt"
+        suffixes = ["BaseURL", "Endpoint", "Model", "Language", "Prompt"]
+    case .summary:
+        page = "summary"
+        prefix = "summaryLLM"
+        suffixes = ["BaseURL", "Endpoint", "Model", "Prompt"]
+    }
     func fieldIdentifier(_ field: String) -> InputDataIdentifier {
         let names = ["BaseURL": "baseURL", "APIKey": "apiKey", "Endpoint": "endpoint", "Model": "model", "Language": "language", "Prompt": "prompt"]
         return InputDataIdentifier(page + "." + (names[field] ?? field))
     }
-    let prefix = purpose == .translation ? "translationLLM" : "stt"
-    let suffixes = purpose == .transcription ? ["BaseURL", "Endpoint", "Model", "Language", "Prompt"] : ["BaseURL", "Model", "Prompt"]
     var fields = Dictionary(uniqueKeysWithValues: suffixes.map { ($0, settings[prefix + $0].string) })
     fields["APIKey"] = (try? RegramCredentials.shared.read(purpose: purpose.credentialPurpose)) ?? ""
-    let initial = ServiceDraft(fields: fields, format: settings[prefix + "APIFormat"].string, temperatureTenths: settings[prefix + "TemperatureTenths"].integer, useContext: settings["translationLLMUseContext"].bool, transcriptionBackend: settings["transcriptionBackend"].string)
+    let initial = ServiceDraft(enabled: settings["messageSummaryEnabled"].bool, fields: fields, format: settings[prefix + "APIFormat"].string, temperatureTenths: settings[prefix + "TemperatureTenths"].integer, chunkMaxBytes: settings["summaryChunkMaxBytes"].integer, useContext: settings["translationLLMUseContext"].bool, transcriptionBackend: settings["transcriptionBackend"].string)
     let state = Atomic(value: initial)
     let promise = ValuePromise(initial, ignoreRepeated: true)
     let request = MetaDisposable()
@@ -96,7 +119,7 @@ public func RegramServiceController(context: any AccountContextProtocol, purpose
         let before = state.with { $0 }
         var next = state.modify { current in var value = current; transform(&value); return value }
         let connectionChanged = before.format != next.format || ["BaseURL", "APIKey"].contains { before.fields[$0] != next.fields[$0] }
-        let configurationChanged = before.fields != next.fields || before.format != next.format || before.temperatureTenths != next.temperatureTenths || before.useContext != next.useContext || before.transcriptionBackend != next.transcriptionBackend
+        let configurationChanged = before.fields != next.fields || before.format != next.format || before.temperatureTenths != next.temperatureTenths || before.chunkMaxBytes != next.chunkMaxBytes || before.useContext != next.useContext || before.transcriptionBackend != next.transcriptionBackend || before.enabled != next.enabled
         if persist, configurationChanged {
             requestGeneration = UUID()
             request.set(nil)
@@ -124,6 +147,10 @@ public func RegramServiceController(context: any AccountContextProtocol, purpose
                     if before.format != next.format { value[prefix + "APIFormat"] = .string(next.format); configurationChanged = true }
                     if before.temperatureTenths != next.temperatureTenths { value[prefix + "TemperatureTenths"] = .integer(next.temperatureTenths); configurationChanged = true }
                 }
+                if purpose == .summary {
+                    if before.enabled != next.enabled { value["messageSummaryEnabled"] = .bool(next.enabled); configurationChanged = true }
+                    if before.chunkMaxBytes != next.chunkMaxBytes { value["summaryChunkMaxBytes"] = .integer(next.chunkMaxBytes); configurationChanged = true }
+                }
                 if purpose == .translation, before.useContext != next.useContext { value["translationLLMUseContext"] = .bool(next.useContext); configurationChanged = true }
                 if purpose == .transcription, before.transcriptionBackend != next.transcriptionBackend { value["transcriptionBackend"] = .string(next.transcriptionBackend); configurationChanged = true }
                 if configurationChanged || before.fields["APIKey"] != next.fields["APIKey"] { value[purpose.configurationRevisionKey] = .integer(value[purpose.configurationRevisionKey].integer &+ 1) }
@@ -133,7 +160,7 @@ public func RegramServiceController(context: any AccountContextProtocol, purpose
     }
 
     func configuration(_ draft: ServiceDraft) -> RGLLMTranslationConfiguration {
-        RGLLMTranslationConfiguration(format: RGLLMAPIFormat(rawValue: draft.format) ?? .openai, baseURL: draft.fields["BaseURL"] ?? "", endpoint: "", apiKey: draft.fields["APIKey"] ?? "", model: draft.fields["Model"] ?? "", prompt: draft.fields["Prompt"] ?? "", temperature: Double(draft.temperatureTenths) / 10.0)
+        RGLLMTranslationConfiguration(format: RGLLMAPIFormat(rawValue: draft.format) ?? .openai, baseURL: draft.fields["BaseURL"] ?? "", endpoint: draft.fields["Endpoint"] ?? "", apiKey: draft.fields["APIKey"] ?? "", model: draft.fields["Model"] ?? "", prompt: draft.fields["Prompt"] ?? "", temperature: Double(draft.temperatureTenths) / 10.0)
     }
 
     func cancel() {
@@ -221,7 +248,7 @@ public func RegramServiceController(context: any AccountContextProtocol, purpose
             case .none, .loading: color = action == nil ? theme.colors.text : theme.colors.accent
             default: color = theme.colors.text
             }
-            rows.append(.general(sectionId: section, index: index, value: .none, error: nil, identifier: InputDataIdentifier(page + "." + (["service_enabled": "enabled", "service_provider": "provider", "service_test": purpose == .transcription ? "test" : "testModel", "service_models": "fetchModels", "service_model_picker": "selectModel", "service_format": "format", "service_context": "useContext", "service_temperature_label": "temperatureLabel"][key] ?? key)), data: .init(name: regramString(title), color: color, type: type, viewType: viewType, enabled: enabled, action: action)))
+            rows.append(.general(sectionId: section, index: index, value: .none, error: nil, identifier: InputDataIdentifier(page + "." + (["service_enabled": "enabled", "service_provider": "provider", "service_test": purpose == .transcription ? "test" : "testModel", "service_models": "fetchModels", "service_model_picker": "selectModel", "service_format": "format", "service_chunk": "chunkMaxBytes", "service_context": "useContext", "service_temperature_label": "temperatureLabel"][key] ?? key)), data: .init(name: regramString(title), color: color, type: type, viewType: viewType, enabled: enabled, action: action)))
             index += 1
         }
 
@@ -253,6 +280,13 @@ public func RegramServiceController(context: any AccountContextProtocol, purpose
                 notice("RG.STTTest.Footer")
             }
         } else {
+            if purpose == .summary {
+                row("service_enabled", title: "Summary.Enabled", type: .switchable(draft.enabled), viewType: .singleItem, action: {
+                    update({ $0.enabled.toggle() }, persist: true)
+                })
+                notice("Summary.EnabledNotice")
+                nextSection()
+            }
             let format = RGLLMAPIFormat(rawValue: draft.format) ?? .openai
             let formats = RGLLMAPIFormat.allCases.map { value in
                 ContextMenuItem(value == .openai ? "OpenAI" : "Anthropic", handler: {
@@ -260,13 +294,18 @@ public func RegramServiceController(context: any AccountContextProtocol, purpose
                     update({ $0.format = value.rawValue; $0.models = [] }, persist: true)
                 }, state: format == value ? .on : .off)
             }
+            header("Diagnostics.Connection.Title")
             row("service_format", title: "LLMTranslation.Format", type: .contextSelector(format == .openai ? "OpenAI" : "Anthropic", formats), viewType: .firstItem)
             input("BaseURL", title: "LLMTranslation.BaseURL", placeholder: format.defaultBaseURL, viewType: .innerItem)
-            input("APIKey", title: "LLMTranslation.APIKey", viewType: .lastItem)
-            notice("LLMTranslation.ConnectionNotice")
+            if purpose == .summary {
+                input("Endpoint", title: "LLMTranslation.Endpoint", placeholder: format.defaultTranslationEndpoint, viewType: .innerItem)
+            }
+            input("APIKey", title: "LLMTranslation.APIKey", placeholder: "sk-...", viewType: .lastItem)
+            notice(purpose == .summary ? "Summary.ConnectionNotice" : "LLMTranslation.ConnectionNotice")
             nextSection()
 
-            input("Model", title: "LLMTranslation.Model", viewType: .firstItem)
+            header("LLMTranslation.Model")
+            input("Model", title: "LLMTranslation.Model", placeholder: format == .openai ? "gpt-4o-mini" : "claude-haiku-4-5", viewType: .firstItem)
             if !draft.models.isEmpty {
                 var choices = draft.models
                 let current = draft.fields["Model"] ?? ""
@@ -274,16 +313,32 @@ public func RegramServiceController(context: any AccountContextProtocol, purpose
                 let models = choices.map { model in ContextMenuItem(model.isEmpty ? regramString("LLMTranslation.SelectModel") : model, handler: { update({ $0.fields["Model"] = model }, persist: true) }, state: current == model ? .on : .off, removeTail: false) }
                 row("service_model_picker", title: "LLMTranslation.SelectModel", type: .contextSelector(draft.fields["Model"].flatMap { $0.isEmpty ? nil : $0 } ?? regramString("LLMTranslation.SelectModel"), models), viewType: .innerItem)
             }
-            row("service_models", title: "LLMTranslation.FetchModels", type: draft.request == "models" ? .loading : .none, viewType: .innerItem, enabled: draft.request == nil, action: { fetchModels(state.with { $0 }) })
-            row("service_test", title: "LLMTranslation.TestModel", type: draft.request == "test" ? .loading : .none, viewType: .lastItem, enabled: draft.request == nil && !(draft.fields["Model"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, action: { test(state.with { $0 }) })
+            let fetchingModels = draft.request == "models"
+            let testingModel = draft.request == "test"
+            row("service_models", title: fetchingModels ? "Common.Cancel" : "LLMTranslation.FetchModels", type: fetchingModels ? .loading : .none, viewType: .innerItem, enabled: draft.request == nil || fetchingModels, action: {
+                let current = state.with { $0 }
+                if current.request == "models" { cancel() } else { fetchModels(current) }
+            })
+            row("service_test", title: testingModel ? "Common.Cancel" : "LLMTranslation.TestModel", type: testingModel ? .loading : .none, viewType: .lastItem, enabled: testingModel || (draft.request == nil && !(draft.fields["Model"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty), action: {
+                let current = state.with { $0 }
+                if current.request == "test" { cancel() } else { test(current) }
+            })
             nextSection()
-            if draft.request != nil {
-                row("service_cancel", title: "Common.Cancel", type: .none, viewType: .singleItem, action: cancel)
+
+            if purpose == .summary {
+                let chunkLimits = rgSummarySupportedChunkByteLimits.map { bytes in
+                    ContextMenuItem("\(bytes / 1000) KB", handler: {
+                        update({ $0.chunkMaxBytes = Int64(bytes) }, persist: true)
+                    }, state: draft.chunkMaxBytes == Int64(bytes) ? .on : .off)
+                }
+                let selectedLimit = rgSummarySupportedChunkByteLimits.contains(Int(draft.chunkMaxBytes)) ? Int(draft.chunkMaxBytes) : rgSummaryDefaultChunkMaxBytes
+                row("service_chunk", title: "Summary.ChunkLimit", type: .contextSelector("\(selectedLimit / 1000) KB", chunkLimits), viewType: .singleItem)
+                notice("Summary.ChunkLimitNotice")
                 nextSection()
             }
 
             header("LLMTranslation.Prompt")
-            input("Prompt", title: nil, viewType: .firstItem)
+            input("Prompt", title: nil, placeholder: purpose == .summary ? rgLLMSummaryDefaultPrompt : "Translate to @toLang: @text", viewType: .firstItem)
             if purpose == .translation {
                 row("service_context", title: "LLMTranslation.UseContext", type: .switchable(draft.useContext), viewType: .innerItem, action: { update({ $0.useContext.toggle() }, persist: true) })
             }
@@ -291,12 +346,17 @@ public func RegramServiceController(context: any AccountContextProtocol, purpose
                 regramSliderRowItem(size, stableId: stableId, title: regramString("LLMTranslation.Temperature"), value: Int(draft.temperatureTenths), range: 0...10, viewType: .lastItem, format: { String(format: "%.1f", Double($0) / 10) }, changed: { value in update({ $0.temperatureTenths = Int64(value) }, persist: true) })
             }))
             index += 1
-            notice("LLMTranslation.PromptNotice")
+            notice(purpose == .summary ? "Summary.PromptNotice" : "LLMTranslation.PromptNotice")
         }
         return InputDataSignalValue(entries: rows)
     }
 
-    let title = purpose == .translation ? "LLMTranslation.Title" : "Settings.Category.transcription"
+    let title: String
+    switch purpose {
+    case .translation: title = "LLMTranslation.Title"
+    case .transcription: title = "Settings.Category.transcription"
+    case .summary: title = "Summary.Title"
+    }
     let controller = RegramFormController(dataSignal: signal, title: regramString(title), updateDatas: { data in
         update({ draft in
             for key in suffixes + ["APIKey"] {
