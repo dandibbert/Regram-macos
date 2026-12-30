@@ -22,8 +22,7 @@ enum ChatLoomHistoryItems {
         if let story = ChatCompactStoryMentionItem.makeMention(size, entry: entry, interaction: interaction, presentation: presentation, channelCommentButton: channelCommentButton) {
             return story
         }
-        if ChatLoomHistoryServiceItem.handles(entry),
-           let service = ChatLoomHistoryServiceItem.make(size, entry: entry, interaction: interaction, presentation: presentation, channelCommentButton: channelCommentButton, anyAction: true) {
+        if let service = ChatLoomHistoryServiceItem.make(size, entry: entry, interaction: interaction, presentation: presentation, channelCommentButton: channelCommentButton, anyAction: true) {
             return service
         }
         if let unsupported = ChatCompactUnsupportedItem.make(size, entry: entry, interaction: interaction, presentation: presentation, channelCommentButton: channelCommentButton) {
@@ -40,9 +39,11 @@ enum ChatLoomHistoryItems {
     }
 
     static func compact(_ size: NSSize, entry: ChatHistoryEntry, interaction: ChatInteraction, presentation: TelegramPresentationTheme, channelCommentButton: Bool?) -> HostedRowItem? {
+        if let card = ChatCompactEmbeddedCardItem.make(size, entry: entry, interaction: interaction) { return card }
         if let widget = ChatCompactAssistantWidgetItem.make(size, entry: entry, interaction: interaction, presentation: presentation) { return widget }
         if let widget = ChatCompactLoomWidgetItem.make(size, entry: entry, interaction: interaction, presentation: presentation) { return widget }
         if let activity = ChatCompactActivityItem.make(size, entry: entry, interaction: interaction, presentation: presentation) { return activity }
+        if let widget = ChatCompactWidgetMediaItem.makeWidget(size, entry: entry, interaction: interaction, presentation: presentation) { return widget }
         if let audio = ChatCompactGroupedAudioItem.make(size, entry: entry, interaction: interaction, presentation: presentation) { return audio }
         if let audio = ChatCompactMediaAudioItem.make(size, entry: entry, interaction: interaction, presentation: presentation) { return audio }
         if let sticker = ChatCompactStickerItem.make(size, entry: entry, interaction: interaction, presentation: presentation) { return sticker }
@@ -50,6 +51,9 @@ enum ChatLoomHistoryItems {
         if let media = ChatCompactMediaItem.make(size, entry: entry, interaction: interaction, presentation: presentation) { return media }
         if let attachment = ChatCompactAttachmentItem.make(size, entry: entry, interaction: interaction, presentation: presentation) { return attachment }
         if let story = ChatCompactStoryMentionItem.makeMention(size, entry: entry, interaction: interaction, presentation: presentation, channelCommentButton: channelCommentButton) { return story }
+        if let gift = ChatCompactGiftCardItem.makeGift(size, entry: entry, interaction: interaction, presentation: presentation, channelCommentButton: channelCommentButton) { return gift }
+        if let action = ChatCompactActionCardItem.makeAction(size, entry: entry, interaction: interaction, presentation: presentation, channelCommentButton: channelCommentButton) { return action }
+        if let update = ChatCompactPhotoUpdateItem.makePhotoUpdate(size, entry: entry, interaction: interaction, presentation: presentation, channelCommentButton: channelCommentButton) { return update }
         if ChatLoomHistoryServiceItem.handles(entry),
            let service = ChatLoomHistoryServiceItem.make(size, entry: entry, interaction: interaction, presentation: presentation, channelCommentButton: channelCommentButton) {
             return service

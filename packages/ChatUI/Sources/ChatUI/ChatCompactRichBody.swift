@@ -5,7 +5,7 @@ import TGUIKit
 
 struct ChatCompactRichBody {
     let host: LoomHostTextLayout
-    private let layout: TextViewLayout
+    let layout: TextViewLayout
 
     init?(_ text: NSAttributedString, width: CGFloat, selectText: NSColor, strokeLinks: Bool, mayItems: Bool, spoilerColor: NSColor, spoilerRevealed: Bool) {
         let layout = TextViewLayout(text, selectText: selectText, strokeLinks: strokeLinks, alwaysStaticItems: true,
@@ -18,7 +18,7 @@ struct ChatCompactRichBody {
     }
 
     func runs(origin: CGPoint) -> [ChatLoomDrawnTextRun] {
-        ChatLoomDrawnHostText.runs(part: "t", layout: layout, origin: origin, fold: nil)
+        ChatLoomDrawnHostText.runs(part: "t", layout: layout, origin: origin, fold: nil, messageId: nil)
     }
 
     static func applies(to text: NSAttributedString) -> Bool {

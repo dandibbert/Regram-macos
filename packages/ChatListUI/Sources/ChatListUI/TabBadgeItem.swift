@@ -8,7 +8,7 @@ import TelegramTheme
 import TelegramUtils
 import AvatarUI
 import HiddenChats
-import TelegramMedia
+import LottiePlayer
 import LocalAnimations
 
 
@@ -219,8 +219,12 @@ final class TabAnimatedIconView : LottiePlayerView {
 
 public class TabAnimatedItem: TabItem {
     public let sticker: LocalAnimatedSticker
+    let fallbackImage: CGImage
+    let fallbackSelectedImage: CGImage
     public init(_ sticker: LocalAnimatedSticker, image: CGImage, selectedImage: CGImage, controller: ViewController, subNode: Node? = nil, longHoverHandler: ((Control)->Void)? = nil) {
         self.sticker = sticker
+        self.fallbackImage = image
+        self.fallbackSelectedImage = selectedImage
         super.init(image: image, selectedImage: selectedImage, controller: controller, subNode: subNode, longHoverHandler: longHoverHandler)
     }
 

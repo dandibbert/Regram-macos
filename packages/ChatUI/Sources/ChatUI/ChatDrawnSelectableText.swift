@@ -17,12 +17,72 @@ public protocol ChatDrawnSelectableText: AnyObject {
     func link(at point: NSPoint) -> (Any, LinkType, NSRange, NSRect)?
     func formattedDate(at point: NSPoint) -> (TextViewFormattedDateData, NSRect)?
     func drawnSelectedRange(startPoint: NSPoint, currentPoint: NSPoint) -> NSRange
+    func drawnCharacterIndex(at point: NSPoint) -> Int
     func drawnSelectionRects(size: CGSize) -> [CGRect]
+}
+
+enum ChatTextSelectionGranularity: Equatable {
+    case character
+    case word
+    case paragraph
+
+    init(clickCount: Int) {
+        if clickCount >= 3 {
+            self = .paragraph
+        } else if clickCount == 2 {
+            self = .word
+        } else {
+            self = .character
+        }
+    }
+
+    func unit(in string: NSAttributedString, at index: Int) -> NSRange {
+        let index = min(max(0, index), string.length - 1)
+        switch self {
+        case .character:
+            return NSMakeRange(index, 1)
+        case .word:
+            return string.doubleClick(at: index)
+        case .paragraph:
+            return ChatHostSelectableText.paragraphRange(string, at: index)
+        }
+    }
+}
+
+extension ChatDrawnSelectableText {
+    func drawnSelectedRange(startPoint: NSPoint, currentPoint: NSPoint, granularity: ChatTextSelectionGranularity, anchor: NSPoint?) -> NSRange {
+        let range = drawnSelectedRange(startPoint: startPoint, currentPoint: currentPoint)
+        let string = attributedString
+        guard granularity != .character, string.length > 0 else { return range }
+        var lower: Int?
+        var upper: Int?
+        func include(_ unit: NSRange) {
+            guard unit.location != NSNotFound else { return }
+            lower = min(lower ?? unit.location, unit.location)
+            upper = max(upper ?? NSMaxRange(unit), NSMaxRange(unit))
+        }
+        if range.location != NSNotFound, range.length > 0 {
+            include(granularity.unit(in: string, at: range.location))
+            include(granularity.unit(in: string, at: NSMaxRange(range) - 1))
+        }
+        if let anchor {
+            let index = drawnCharacterIndex(at: anchor)
+            if index >= 0, index < string.length {
+                include(granularity.unit(in: string, at: index))
+            }
+        }
+        guard let lower, let upper, upper > lower else { return range }
+        return NSMakeRange(lower, min(upper, string.length) - lower)
+    }
 }
 
 extension TextViewLayout: ChatDrawnSelectableText {
     public func drawnSelectedRange(startPoint: NSPoint, currentPoint: NSPoint) -> NSRange {
         selectedRange(startPoint: layoutPoint(startPoint), currentPoint: layoutPoint(currentPoint))
+    }
+
+    public func drawnCharacterIndex(at point: NSPoint) -> Int {
+        findCharacterIndex(at: layoutPoint(point))
     }
 
     private func layoutPoint(_ point: NSPoint) -> NSPoint {
@@ -44,6 +104,7 @@ final class ChatHostSelectableText: ChatDrawnSelectableText {
     let interactions: TextViewInteractions
     let mayItems: Bool
     let alwaysStaticItems: Bool
+    let decorationLayout: TextViewLayout?
     fileprivate var relink: Relink?
     let selectText: NSColor
     var selectedRange: TextSelectedRange
@@ -52,7 +113,7 @@ final class ChatHostSelectableText: ChatDrawnSelectableText {
 
     var layoutSize: NSSize { host.size }
 
-    init(host: LoomHostTextLayout, string: NSAttributedString, interactions: TextViewInteractions, mayItems: Bool = true, alwaysStaticItems: Bool = false, selectText: NSColor? = nil, disableTooltips: Bool = false) {
+    init(host: LoomHostTextLayout, string: NSAttributedString, interactions: TextViewInteractions, mayItems: Bool = true, alwaysStaticItems: Bool = false, selectText: NSColor? = nil, disableTooltips: Bool = false, decorationLayout: TextViewLayout? = nil) {
         let selectText = selectText ?? TextSelectedRange().color
         self.selectText = selectText
         self.selectedRange = TextSelectedRange(color: selectText)
@@ -61,6 +122,7 @@ final class ChatHostSelectableText: ChatDrawnSelectableText {
         self.interactions = interactions
         self.mayItems = mayItems
         self.alwaysStaticItems = alwaysStaticItems
+        self.decorationLayout = decorationLayout
         guard !disableTooltips else { return }
         let plain = string.string as NSString
         string.enumerateAttribute(.link, in: NSRange(location: 0, length: string.length), options: []) { value, range, _ in
@@ -161,6 +223,10 @@ final class ChatHostSelectableText: ChatDrawnSelectableText {
         } else {
             selectedRange = TextSelectedRange(color: selectText)
         }
+    }
+
+    func drawnCharacterIndex(at point: NSPoint) -> Int {
+        characterIndex(at: point)
     }
 
     func drawnSelectedRange(startPoint: NSPoint, currentPoint: NSPoint) -> NSRange {
@@ -279,8 +345,7 @@ final class ChatHostSelectableText: ChatDrawnSelectableText {
         let inBlock = attributed.attribute(TextInputAttributes.quote, at: startIndex, effectiveRange: &inBlockRange) as? TextViewBlockQuoteData
         attributed.enumerateAttribute(TextInputAttributes.quote, in: NSRange(location: 0, length: attributed.length)) { value, blockRange, _ in
             if value as? TextViewBlockQuoteData === inBlock {
-                inBlockRange.location = min(blockRange.location, inBlockRange.location)
-                inBlockRange.length += blockRange.length
+                inBlockRange = NSUnionRange(inBlockRange, blockRange)
             }
         }
         if inBlock != nil {
@@ -368,7 +433,7 @@ extension ChatLoomTextBubble {
 extension ChatLoomDrawnHostText {
     static func runs(part: String, layout: ChatDrawnSelectableText, origin: CGPoint, fold: ChatLoomDrawnTextFold?) -> [ChatLoomDrawnTextRun] {
         guard let legacy = layout as? TextViewLayout else { return [] }
-        return runs(part: part, layout: legacy, origin: origin, fold: fold)
+        return runs(part: part, layout: legacy, origin: origin, fold: fold, messageId: nil)
     }
 }
 

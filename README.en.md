@@ -1,13 +1,13 @@
 <div align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="Telegram-Mac/Regram.icon/Assets/Regram-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="Telegram-Mac/Regram.icon/Assets/Regram.png">
-    <img src="Telegram-Mac/Regram.icon/Assets/Regram.png" alt="Reza for macOS" width="128" height="128">
+    <source media="(prefers-color-scheme: dark)" srcset="Telegram-Mac/Reza.icon/Assets/Reza-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="Telegram-Mac/Reza.icon/Assets/Reza.png">
+    <img src="Telegram-Mac/Reza.icon/Assets/Reza.png" alt="Reza for macOS" width="128" height="128">
   </picture>
   <h1>Reza for macOS</h1>
   <p>An unofficial native Swift / AppKit macOS client based on Telegram for macOS, with on-device ad filtering, multi-engine translation, privacy tools, and appearance customization.</p>
   <p>
-    <a href="https://github.com/RegramDev/Regram-macos/releases/tag/v13.4.0-283643"><img src="https://img.shields.io/badge/Release-13.4.0%20(283643)-007AFF?style=flat-square" alt="Release 13.4.0 (283643)"></a>
+    <a href="https://github.com/RegramDev/Regram-macos/releases/tag/v13.5.0-283731"><img src="https://img.shields.io/badge/Release-13.5.0%20(283731)-007AFF?style=flat-square" alt="Release 13.5.0 (283731)"></a>
     <img src="https://img.shields.io/badge/macOS-12.0%2B-34C759?style=flat-square" alt="macOS 12.0+">
     <img src="https://img.shields.io/badge/Arch-Apple%20Silicon%20%7C%20Intel-5856D6?style=flat-square" alt="Apple Silicon and Intel">
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--2.0-orange?style=flat-square" alt="GPL-2.0 License"></a>
@@ -25,13 +25,13 @@
 
 ---
 
-**Reza** (formerly **Regram**) is an independently maintained unofficial client built on [Telegram for macOS](https://github.com/TelegramMessenger/telegram-macos) using native Swift and AppKit. It uses its own bundle identifier (`app.regram.macos`), isolated Keychain scope, and local data directory, so it can be installed alongside the official Telegram app without conflicts.
+**Reza** (formerly **Regram**) is an independently maintained unofficial client built on [Telegram for macOS](https://github.com/TelegramMessenger/telegram-macos) using native Swift and AppKit. It uses its own bundle identifier (`app.reza.macos`), isolated Keychain scope, and local data directory, so it can be installed alongside the official Telegram app without conflicts.
 
 ## Features
 
 ### On-Device Ad Filtering (ReSieve)
 
-- **Offline semantic screening**: Bundles a precompiled Core ML model (ReSieve 1.4.0) accelerated by the Neural Engine on Apple silicon to filter Chinese ads locally in groups and channels, updating chat-list previews, pinned messages, replies, and rich-text messages.
+- **Offline semantic screening**: Bundles a precompiled Core ML model (ReSieve 1.6.0) accelerated by the Neural Engine on Apple silicon to filter Chinese ads locally in groups and channels, updating chat-list previews, pinned messages, replies, and rich-text messages.
 - **Review and corrections**: Channel and group profiles include **ReSieve Filter Records** to inspect filtered original text, correct misjudgements, or remove entries. Manage local samples alongside keyword and regex rules (with rule import) under **Message Filters**.
 
 ### Privacy and Message Retention
@@ -72,31 +72,33 @@
 
 ## Downloads and Installation
 
-Reza **13.4.0 (283643)** requires **macOS 12.0 or later** and provides separate architecture packages:
+Reza **13.5.0 (283731)** requires **macOS 12.0 or later** and provides separate architecture packages:
 
 | Mac Architecture | Package |
 | --- | --- |
-| Apple Silicon (M series) | [Regram-13.4.0-283643-arm64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283643/Regram-13.4.0-283643-arm64.dmg) |
-| Intel | [Regram-13.4.0-283643-x86_64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283643/Regram-13.4.0-283643-x86_64.dmg) |
+| Apple Silicon (M series) | [Reza-13.5.0-283731-arm64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283731/Reza-13.5.0-283731-arm64.dmg) |
+| Intel | [Reza-13.5.0-283731-x86_64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283731/Reza-13.5.0-283731-x86_64.dmg) |
 
-- SHA-256 checksums: [SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283643/SHA256SUMS.txt)
+- SHA-256 checksums: [SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283731/SHA256SUMS.txt)
+- Fallback mirror & update source: [reza.vki.im](https://reza.vki.im) (automatic fallback on GitHub rate limits or network errors with strict SHA-256 verification)
 - Full release history: [Changelog](CHANGELOG.en.md) · [All Releases](https://github.com/RegramDev/Regram-macos/releases)
 
-Open the downloaded DMG, drag **Regram** to `Applications`, and launch it from there. Installer filenames, the install location (`/Applications/Regram.app`), and the automatic update feed retain the `Regram` prefix so existing installations upgrade seamlessly while preserving accounts, icons, and local data.
+Open the downloaded DMG, drag **Reza** to `Applications` (`/Applications/Reza.app`), and launch it from there. Starting with `13.5.0`, the bundle identifier (`app.reza.macos`), installer filename prefix, and automatic update feed switch to `Reza`, isolated from both official Telegram and legacy Regram; existing Regram users need a one-time manual install before using Reza's built-in updater.
 
 <details>
-<summary><strong>First-launch Gatekeeper notice (unnotarized development build)</strong></summary>
+<summary><strong>First-launch Gatekeeper notice (ad-hoc unsigned build)</strong></summary>
 
-This release is signed with an Apple / Mac Development certificate and has not been notarized by Apple. If Gatekeeper blocks the first launch, verify that the DMG came from this repository's [GitHub Releases](https://github.com/RegramDev/Regram-macos/releases) and matches `SHA256SUMS.txt`, then allow it:
+This release uses ad-hoc signing (`--unsigned`) without an Apple Developer certificate or notarization. If Gatekeeper blocks the first launch or reports that the app is damaged, verify that the DMG came from this repository's [GitHub Releases](https://github.com/RegramDev/Regram-macos/releases) and matches `SHA256SUMS.txt`, then allow it:
 
 - **macOS 13 or later**: Open **System Settings → Privacy & Security → Open Anyway**, then confirm.
 - **macOS 12 (Monterey)**: Open **System Preferences → Security & Privacy → General → Open Anyway**, then confirm.
+- **If macOS reports the app is damaged**: Run `xattr -dr com.apple.quarantine /Applications/Reza.app` in Terminal to clear the download quarantine attribute before launching.
 
 References: [Apple Support — Safely open apps on your Mac](https://support.apple.com/en-us/102445) · [macOS Monterey Guide](https://support.apple.com/en-gb/guide/mac-help/mh40616/12.0/mac/12.0)
 
 </details>
 
-Built-in updates can be configured under **Regram Pro**. The updater selects the matching architecture, verifies the SHA-256 digest and signing identity, and installs updates on quit without touching your accounts or local data.
+Built-in updates can be configured under **Reza Pro**. The updater selects the matching architecture, verifies the SHA-256 digest, and installs updates on quit without touching your accounts or local data.
 
 ## Build from Source
 
@@ -108,13 +110,15 @@ cd Regram-macos
 cp Telegram-Mac/ApiCredentials.example.xcconfig Telegram-Mac/ApiCredentials.local.xcconfig
 ```
 
-Enter your own `REGRAM_API_ID` and `REGRAM_API_HASH` in the local config file. After preparing submodules and native libraries, build and install the Release version using a fixed signing certificate:
+Enter your own `REZA_API_ID` and `REZA_API_HASH` in the local config file. After preparing submodules and native libraries, build and install the Release version using a fixed signing certificate (or pass `--unsigned` for an ad-hoc build):
 
 ```sh
-python3 scripts/install-regram-release.py --identity YOUR_CERTIFICATE_SHA1
+python3 scripts/install-reza-release.py --identity YOUR_CERTIFICATE_SHA1
+# Or build and install unsigned (ad-hoc):
+python3 scripts/install-reza-release.py --unsigned
 ```
 
-By default, the installer builds only for the current Mac's architecture, passes `STABLE` to Swift packages, validates the build, and installs to `/Applications/Regram.app`. Omit `--identity` on subsequent updates to reuse the same certificate. For separate Apple Silicon and Intel packaging, see [packaging instructions](INSTALL.md#separate-apple-silicon-and-intel-packages). Local API credentials and signing configuration are ignored by Git.
+By default, the installer builds only for the current Mac's architecture, passes `STABLE` to Swift packages, validates the build, and installs to `/Applications/Reza.app`. Omit `--identity` on subsequent updates to reuse the same certificate. For separate Apple Silicon and Intel packaging, see [packaging instructions](INSTALL.md#separate-apple-silicon-and-intel-packages). Local API credentials and signing configuration are ignored by Git.
 
 ## Feedback and Community
 
@@ -123,6 +127,6 @@ By default, the installer builds only for the current Mac's architecture, passes
 
 ## Credits and License
 
-Thanks to the contributors to [Telegram for macOS](https://github.com/TelegramMessenger/telegram-macos). Attribution for code and resources is documented in [Core](packages/RegramCore/ATTRIBUTION.md), [Services](packages/RegramServices/ATTRIBUTION.md), and [UI](packages/RegramUI/ATTRIBUTION.md).
+Thanks to the contributors to [Telegram for macOS](https://github.com/TelegramMessenger/telegram-macos). Attribution for code and resources is documented in [Core](packages/RezaCore/ATTRIBUTION.md), [Services](packages/RezaServices/ATTRIBUTION.md), and [UI](packages/RezaUI/ATTRIBUTION.md).
 
 This project is licensed under the [GNU GPL v2](LICENSE). Derived builds should use their own API credentials, application name, icons, and signing configuration, and retain attribution and license notices for the original authors and third-party resources.

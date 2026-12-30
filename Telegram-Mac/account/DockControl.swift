@@ -5,6 +5,8 @@ import SwiftSignalKit
 import ApiCredentials
 import InAppSettings
 import TelegramContext
+import TelegramTheme
+import RezaServices
 
 extension TelegramApplicationIcons.Icon {
     var path: String {
@@ -47,11 +49,13 @@ final class DockControl {
     private let update = MetaDisposable()
     private let applyResource = MetaDisposable()
 
-    init(_ engine: TelegramEngine, accountManager: AccountManager<TelegramAccountManagerTypes>) {
+    init(_ engine: TelegramEngine, accountManager: AccountManager<TelegramAccountManagerTypes>, isPrimary: Bool = true) {
         self.engine = engine
         self.accountManager = accountManager
         loadResources()
-        observeSelection()
+        if isPrimary {
+            observeSelection()
+        }
     }
 
     private func loadResources() {
@@ -69,27 +73,10 @@ final class DockControl {
     }
 
     private func observeSelection() {
-        let signal = combineLatest(self.icons, dockSettings(accountManager: accountManager))
-        |> distinctUntilChanged(isEqual: { previous, current in
-            previous.0 == current.0 && previous.1 == current.1
-        })
+        let signal = combineLatest(RegramBranding.selection, appearanceSignal |> map { $0.presentation.colors.isDark } |> distinctUntilChanged)
         |> deliverOnMainQueue
-        update.set(signal.start(next: { [weak self] icons, settings in
-            guard let self else {
-                return
-            }
-            self.applyResource.set(nil)
-
-            guard let selected = settings.iconSelected, selected != TelegramApplicationIcons.Icon.defaultIconName else {
-                Dock.setCustomAppIcon(path: nil)
-                return
-            }
-            if let icon = icons.icons.first(where: { $0.file.fileName == selected }) {
-                let resource = self.engine.account.postbox.mediaBox.resourceData(icon.file.resource) |> filter { $0.complete } |> take(1) |> deliverOnMainQueue
-                self.applyResource.set(resource.start(next: { resource in
-                    Dock.setCustomAppIcon(path: resource.storagePath)
-                }))
-            }
+        update.set(signal.start(next: { _, isDark in
+            RegramBranding.applyCurrentIcon(dark: isDark)
         }))
     }
 

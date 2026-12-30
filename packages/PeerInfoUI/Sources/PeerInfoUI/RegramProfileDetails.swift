@@ -10,8 +10,8 @@ import Localization
 import InputDataUI
 import LoomCore
 import InAppSettings
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 import SwiftSignalKit
 
 private struct RegramOrderedPeerInfoEntry: PeerInfoEntry {
@@ -140,6 +140,9 @@ func regramProfileEntries<Context: AccountContextProtocol>(_ original: [PeerInfo
             details.append((5, string("profile.registeredEstimate"), "~" + formatter.string(from: date)))
         }
     }
+    if settings["showMutualContact"].bool, let user = peer as? TelegramUser, user.botInfo == nil, user.id != arguments.context.peerId, user.flags.contains(.mutualContact) {
+        details.append((7, string("Profile.MutualContact.Label"), string("Profile.MutualContact.Value")))
+    }
     var locationEntry: RegramGroupProfileLocationEntry?
     if RegramGroupProfileSettingItem.location.isVisible(settings: settings), let channel = peer as? TelegramChannel, case .group = channel.info, channel.flags.contains(.isCreator), let location = (view.cachedData as? CachedChannelData)?.peerGeoLocation {
         locationEntry = RegramGroupProfileLocationEntry(location: location, title: channel.title, label: string("GroupInfo.Location"), viewType: details.isEmpty ? .singleItem : .lastItem)
@@ -163,7 +166,7 @@ func regramProfileEntries<Context: AccountContextProtocol>(_ original: [PeerInfo
 
 func regramFirstProfileMessage<Context: AccountContextProtocol>(context: Context, peerId: PeerId) -> Signal<Message?, NoError> {
     guard peerId.namespace == Namespaces.Peer.CloudChannel else { return .single(nil) }
-    let enabled = regramPreferenceChanges(accountId: context.peerId.toInt64()) |> map { _ in RegramPreferences.shared.settings(accountId: context.peerId.toInt64())["showCreationDate"].bool } |> distinctUntilChanged
+    let enabled = regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: ["showCreationDate"]) |> map { $0["showCreationDate"].bool } |> distinctUntilChanged
     return enabled |> mapToSignal { enabled -> Signal<Message?, NoError> in
         guard enabled else { return .single(nil) }
         let message = context.engine.messages.getMessagesLoadIfNecessary([MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: 1)])

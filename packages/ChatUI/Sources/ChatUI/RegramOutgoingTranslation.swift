@@ -8,10 +8,18 @@ import TelegramContext
 import Localization
 import InputDataUI
 import InputView
-import RegramCore
-import RegramServices
-import RegramUI
+import LoomCore
+import LoomTelegram
+import LoomUI
+import RezaCore
+import RezaServices
 import ChatHistoryModel
+
+enum RegramOutgoingAutoTranslateError: Error, Equatable {
+    case notConfigured
+    case empty
+    case failed
+}
 
 private struct OutgoingTranslationState: Equatable {
     var busy = false
@@ -69,6 +77,73 @@ func regramTranslateOutgoingInput(context: any AccountContextProtocol, peerId: P
     }
 }
 
+func regramShouldAutoTranslateOnEnter(
+    triggeredByEnter: Bool,
+    settings: RegramAccountSettings,
+    accountId: Int64,
+    peerId: PeerId,
+    state: ChatState,
+    hasEditState: Bool,
+    abilityToSend: Bool,
+    hasRichDraft: Bool,
+    hasCustomChatContents: Bool,
+    hasSuggestPost: Bool,
+    hasAppliedAIEditorDraft: Bool,
+    inputText: String
+) -> String? {
+    guard triggeredByEnter,
+          state == .normal,
+          !hasEditState,
+          abilityToSend,
+          peerId.namespace != Namespaces.Peer.SecretChat,
+          !hasRichDraft,
+          !hasCustomChatContents,
+          !hasSuggestPost,
+          !hasAppliedAIEditorDraft else {
+        return nil
+    }
+    let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, !trimmed.hasPrefix("/") else {
+        return nil
+    }
+    return RegramOutgoingTranslationPolicy.effectiveAutoTranslateLanguage(
+        settings: settings,
+        accountId: accountId,
+        peerId: peerId.toInt64()
+    )
+}
+
+func regramTranslateOutgoingInputWithLLM(
+    context: any AccountContextProtocol,
+    peerId: PeerId,
+    threadId: Int64?,
+    input: ChatTextInputState,
+    target: String,
+    settings: RegramAccountSettings
+) -> Signal<ChatTextInputState, RegramOutgoingAutoTranslateError> {
+    guard RegramOutgoingTranslationPolicy.hasConfiguredLLM(settings: settings),
+          (try? regramLLMConfiguration(settings: settings)) != nil else {
+        return .fail(.notConfigured)
+    }
+    var llmSettings = settings
+    llmSettings["translationBackend"] = .string("llm")
+    return regramTranslateOutgoingInput(
+        context: context,
+        peerId: peerId,
+        threadId: threadId,
+        input: input,
+        target: target,
+        settings: llmSettings
+    )
+    |> mapError { _ in .failed }
+    |> mapToSignal { translated in
+        guard !translated.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .fail(.empty)
+        }
+        return .single(translated)
+    }
+}
+
 public func regramPresentOutgoingTranslation(context: any AccountContextProtocol, interaction: ChatInteraction, input suppliedInput: ChatTextInputState? = nil, applyToDraft: Bool = false, completion: @escaping (ChatTextInputState) -> Void) -> Bool {
     let presentation = interaction.presentation
     let accountId = context.peerId.toInt64()
@@ -110,29 +185,45 @@ public func regramPresentOutgoingTranslation(context: any AccountContextProtocol
         completion(translated)
     }
     let language = Locale(identifier: appCurrentLanguage.primaryLanguage.languageCode).localizedString(forIdentifier: target) ?? target
-    let signal = combineLatest(promise.get(), appearanceSignal) |> map { value, _ -> InputDataSignalValue in
-        var rows: [InputDataEntry] = [
-            .sectionId(0, type: .normal),
-            .desc(sectionId: 1, index: 0, text: .plain(outgoingTranslationString("outgoingTranslation.target") + ": " + language), data: .init(color: theme.colors.listGrayText, viewType: .textTopItem)),
-            .desc(sectionId: 1, index: 1, text: .plain(input.inputText), data: .init(color: theme.colors.grayText, viewType: .textBottomItem))
-        ]
-        if let translated = value.translated {
-            rows.append(.sectionId(1, type: .normal))
-            rows.append(.desc(sectionId: 2, index: 2, text: .plain(translated.inputText), data: .init(color: theme.colors.text, viewType: .textTopItem)))
-        }
-        if !value.error.isEmpty { rows.append(.desc(sectionId: 2, index: 3, text: .plain(value.error), data: .init(color: theme.colors.redUI, viewType: .textBottomItem))) }
-        rows.append(.general(sectionId: 2, index: 4, value: .none, error: nil, identifier: InputDataIdentifier("outgoing_translation_retry"), data: .init(name: outgoingTranslationString(value.busy ? "cancel" : "outgoingTranslation.retry"), color: theme.colors.accent, type: value.busy ? .loading : .none, viewType: .singleItem, action: translate)))
-        return InputDataSignalValue(entries: rows)
+    guard let environment = (context as? LoomUIContextProviding)?.loomUI else { return false }
+    let libraries = LoomLibraries([LoomTelegramLibraries.rezaChatForms])
+    libraries.implementSource("rezaChatForms.outgoingTranslation") { _, _, update in
+        let disposable = (combineLatest(promise.get(), appearanceSignal) |> deliverOnMainQueue).startStrict(next: { value, _ in
+            update(.record([
+                "targetHeader": .string(outgoingTranslationString("outgoingTranslation.target") + ": " + language),
+                "originalText": .string(input.inputText),
+                "translatedText": .string(value.translated?.inputText ?? ""),
+                "error": .string(value.error),
+                "busy": .bool(value.busy),
+                "retryTitle": .string(outgoingTranslationString("outgoingTranslation.retry")),
+                "cancelTitle": .string(outgoingTranslationString("cancel")),
+                "canSend": .bool(!value.busy && value.translated != nil)
+            ]))
+        })
+        return { disposable.dispose() }
     }
-    let controller = InputDataController(dataSignal: signal, title: outgoingTranslationString("outgoingTranslation.preview"), validateData: { _ in accept(); return .fail(.none) }, afterDisappear: cancel, hasDone: false)
-    let interactions = ModalInteractions(acceptTitle: applyToDraft ? L.translate.apply : outgoingTranslationString("outgoingTranslation.send"), accept: accept, singleButton: true)
-    let buttonState = (promise.get() |> deliverOnMainQueue).start(next: { value in
-        interactions.updateDone { $0.userInteractionEnabled = !value.busy && value.translated != nil }
-    })
-    let modal = InputDataModalController(controller, modalInteractions: interactions, size: NSMakeSize(430, 400))
-    close = { [weak modal] in modal?.modal?.close() }
-    controller.leftModalHeader = ModalHeaderData(image: theme.icons.modalClose, handler: { cancel(); close?() })
-    controller.onDeinit = { request.dispose(); buttonState.dispose() }
+    libraries.implementAction("rezaChatForms.retryOutgoingTranslation") { _, _ in
+        translate()
+    }
+    libraries.implementAction("rezaChatForms.acceptOutgoingTranslation") { _, _ in
+        accept()
+    }
+    libraries.implementAction("rezaChatForms.cancelOutgoingTranslation") { _, _ in
+        cancel()
+    }
+    guard let modal = LoomScreens.make(
+        .bundled(id: "reza.outgoingtranslation", bundle: .module),
+        environment: environment,
+        account: context,
+        title: outgoingTranslationString("outgoingTranslation.preview"),
+        buttonTitle: applyToDraft ? L.translate.apply : outgoingTranslationString("outgoingTranslation.send"),
+        libraries: libraries,
+        onClose: {
+            cancel()
+            request.dispose()
+        }
+    ) as? ModalViewController else { return false }
+    close = { [weak modal] in modal?.close() }
     showModal(with: modal, for: context.window)
     DispatchQueue.main.async(execute: translate)
     return true

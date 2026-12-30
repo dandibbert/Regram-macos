@@ -128,6 +128,13 @@ struct ChatLoomDrawnAudio {
     var stampFrame: CGRect?
     var tracks: [Track] = []
     var textRuns: [ChatLoomDrawnTextRun] = []
+    var inlineKeyboard: InlineKeyboard? = nil
+
+    struct InlineKeyboard {
+        let buttons: [ChatLoomDrawnElement]
+        let textSuffixes: [String]
+        let anchors: [(id: String, frame: CGRect)]
+    }
 
     struct Track {
         let slot: String
@@ -175,7 +182,7 @@ struct ChatLoomDrawnAudio {
         return nil
     }
 
-    private static let textShape = LoomShape.of(sorted: ["k", "s", "sh", "x", "y"])
+    private static let textShape = LoomShape.of(sorted: ["f", "k", "s", "sh", "x", "y"])
     private static let boxShape = LoomShape.of(sorted: ["bh", "bi", "bl", "bw", "bx", "by", "c", "h", "r", "w", "x", "y"])
     private static let rowShape = LoomShape.of(sorted: ["audio", "boxes", "marks", "texts"])
     private static let rowWithBubbleShape = LoomShape.of(sorted: ["audio", "boxes", "bubble", "marks", "texts"])
@@ -195,6 +202,42 @@ struct ChatLoomDrawnAudio {
         guard Self.valid(rect) else { return nil }
         entries.append(Entry(suffix: slotPrefix + suffix, text: ChatLoomTextBubble.Text(layout, drawingSize: layout.layoutSize, origin: origin), placed: placed, isFileAction: isFileAction))
         return rect
+    }
+
+    mutating func addCaption(_ suffix: String, host: ChatHostSelectableText?, layout: ChatCompactCaption.Layout, frame: CGRect) -> Bool {
+        guard Self.valid(frame) else { return false }
+        if let host {
+            guard add(suffix, host, at: frame.origin) != nil else { return false }
+            if host.attributedString.containsAttribute(.link) {
+                families.insert(.links)
+            }
+        } else {
+            let parts = layout.parts(origin: frame.origin, prefix: suffix + "-")
+            for part in parts where part.text.layout.attributedString.containsAttribute(.link) {
+                families.insert(.links)
+                break
+            }
+            entries += parts.map {
+                .init(suffix: $0.suffix, text: $0.text, placed: true)
+            }
+        }
+        mediaRegions.append((.caption, frame))
+        if !layout.families.isEmpty {
+            let runs = layout.runs(origin: frame.origin, prefix: suffix + "-")
+            textRuns += runs
+            regions += runs.map { (region: $0.region, frame: $0.frame) }
+            families.formUnion(layout.families)
+        }
+        return true
+    }
+
+    mutating func addMarkup(_ markup: ChatCompactChrome.Markup, origin: CGPoint, outer: CGFloat) {
+        var extras = ChatLoomTextBubble.Extras()
+        var families = self.families
+        guard ChatCompactChrome.addMarkup(markup, origin: origin, outer: outer, families: &families, extras: &extras, pressable: true) else { return }
+        self.families = families
+        inlineKeyboard = InlineKeyboard(buttons: extras.rich, textSuffixes: extras.parts.map(\.suffix), anchors: extras.anchors)
+        entries += extras.parts.map { Entry(suffix: $0.suffix, text: $0.text, placed: false) }
     }
 
     mutating func mark(_ image: CGImage, at rect: CGRect) -> Bool {
@@ -406,7 +449,7 @@ struct ChatLoomDrawnAudio {
         var pill = CGPoint(x: 0, y: 0)
         if parameters.transcribeData != nil {
             let s = Self.transcribeSize
-            if presentation.isBubble, !presentation.isIncoming {
+            if presentation.isBubble, !item.isLeftAligned {
                 control = CGRect(x: 0, y: size.height - s.height, width: s.width, height: s.height)
                 pill.x = s.width + 2
             } else {
@@ -443,7 +486,11 @@ struct ChatLoomDrawnAudio {
                shape: ChatLoomBubbleShape, remainingEntries: Int, remainingCost: Int) -> ChatLoomTextBubble.Admission {
         let textUse = families.intersection([.links, .entities, .richText])
         var links: [String: ChatLoomTextBubble.Link] = [:]
-        let batch = entries.compactMap { entry -> (id: String, layout: LoomHostTextLayout)? in
+        var batch: [(id: String, layout: LoomHostTextLayout)] = []
+        batch.reserveCapacity(entries.count)
+        var sliceRanges: [(start: Int, yOffsets: [CGFloat], heights: [CGFloat])] = []
+        sliceRanges.reserveCapacity(entries.count)
+        for entry in entries {
             let id = "\(prefix).\(entry.suffix)"
             let table: (ranges: [(range: NSRange, target: String)], values: [String: ChatLoomTextBubble.Link])
             if entry.isFileAction || textUse.contains(.links) {
@@ -452,13 +499,26 @@ struct ChatLoomDrawnAudio {
                 table = ([], [:])
             }
             guard let layout = ChatLoomTextBubble.hostLayout(entry.text.layout, drawingSize: entry.text.drawingSize, paletteIdentity: palette,
-                                                              families: textUse, links: table.ranges) else { return nil }
+                                                             families: textUse, links: table.ranges, fold: entry.text.fold) else { return .unsupported }
             if !entry.isFileAction {
                 links.merge(table.values) { current, _ in current }
             }
-            return (id: id, layout: layout)
+            let slices = entry.placed
+                ? ChatLoomTextSlices.slice(layout, source: entry.text.layout, fold: entry.text.fold, drawingSize: entry.text.drawingSize)
+                : [ChatLoomTextSlices.Slice(yOffset: 0, layout: layout)]
+            let batchStart = batch.count
+            var yOffsets: [CGFloat] = []
+            var heights: [CGFloat] = []
+            yOffsets.reserveCapacity(slices.count)
+            heights.reserveCapacity(slices.count)
+            for (sliceIndex, slice) in slices.enumerated() {
+                let sliceId = slices.count == 1 ? id : "\(id)#\(sliceIndex)"
+                batch.append((id: sliceId, layout: slice.layout))
+                yOffsets.append(slice.yOffset)
+                heights.append(slice.layout.size.height)
+            }
+            sliceRanges.append((batchStart, yOffsets, heights))
         }
-        guard batch.count == entries.count else { return .unsupported }
         let admitted: ChatLoomAdmittedTexts
         switch ChatLoomAdmittedTexts.admit(batch, in: registry, remainingEntries: remainingEntries, remainingCost: remainingCost) {
         case let .success(result): admitted = result
@@ -504,8 +564,8 @@ struct ChatLoomDrawnAudio {
         guard let spanList = admitted.makeSpans() else { return .generationRejected }
         var spans: [String: Value] = [:]
         spans.reserveCapacity(entries.count)
-        for (entry, span) in zip(entries, spanList) {
-            spans[entry.suffix] = span
+        for (entry, range) in zip(entries, sliceRanges) {
+            spans[entry.suffix] = spanList[range.start]
         }
 
         var cursor = bodyStart
@@ -530,6 +590,10 @@ struct ChatLoomDrawnAudio {
         }
         var audio: [String: Value] = ["k": .int(key), "id": .string("\(key)"), "g": .string(prefix)]
         for (name, item) in body.sorted(by: { $0.key < $1.key }) { audio[name] = value(item) }
+        if let inlineKeyboard {
+            audio["mk"] = ChatLoomDrawnElement.values(inlineKeyboard.buttons, names: [String]()[...], key: key)
+            audio["mkt"] = .list(inlineKeyboard.textSuffixes.map { spans[$0] ?? .null })
+        }
         if case let .list(slots)? = audio["slots"] {
             audio["slots"] = .list(slots.enumerated().map { index, slot in
                 guard case var .record(fields) = slot else { return slot }
@@ -543,12 +607,20 @@ struct ChatLoomDrawnAudio {
         let bubbleValue: Value? = backdrop.map {
             ChatLoomDrawnRecord.backdrop($0, fill: names[0], mask: names[1], direct: shape == .direct, fillMode: fillMode)
         }
-        let textsValue: Value = .list(entries.filter(\.placed).map { entry in
-            .record(LoomRecord(shape: Self.textShape, values: [
-                .string(entry.suffix), spans[entry.suffix] ?? .null, .bool(entry.shimmer),
-                ChatLoomDrawnRecord.number(entry.text.origin.x), ChatLoomDrawnRecord.number(entry.text.origin.y)
-            ]))
-        })
+        var textItems: [Value] = []
+        for (entry, range) in zip(entries, sliceRanges) where entry.placed {
+            let count = range.yOffsets.count
+            for sliceIndex in 0 ..< count {
+                let keySuffix = count == 1 ? entry.suffix : "\(entry.suffix)#\(sliceIndex)"
+                let flags = ChatLoomTextSlices.slicedFlags(entry.text.flags, index: sliceIndex, height: range.heights[sliceIndex], count: count)
+                let origin = entry.text.origin.offsetBy(dx: 0, dy: range.yOffsets[sliceIndex])
+                textItems.append(.record(LoomRecord(shape: Self.textShape, values: [
+                    flags, .string(keySuffix), spanList[range.start + sliceIndex], .bool(entry.shimmer),
+                    ChatLoomDrawnRecord.number(origin.x), ChatLoomDrawnRecord.number(origin.y)
+                ])))
+            }
+        }
+        let textsValue: Value = .list(textItems)
         let marksValue: Value = .list(marks.enumerated().map { index, mark in
             ChatLoomDrawnRecord.mark(names[markStart + index], frame: mark.frame)
         })
@@ -582,9 +654,10 @@ struct ChatLoomDrawnAudio {
                 live?.track(key: key, slot: track.slot, prefix: prefix, kind: track.kind, item: item, parameters: track.parameters, message: track.message, file: track.file)
             }
         }
-        let registered = ChatLoomTextBubble.Registered(verificationSnapshot: nil, value: .record(rowRecord),
+        var registered = ChatLoomTextBubble.Registered(verificationSnapshot: nil, value: .record(rowRecord),
                                                        registrations: registrations, cost: cost + chromeCost, links: links,
                                                        regions: allRegions, families: families, textRuns: textRuns)
+        registered.anchors = inlineKeyboard?.anchors ?? []
         return .registered(Self.usesNativeInteractions ? withInteractiveTexts(registered) : registered)
     }
 }

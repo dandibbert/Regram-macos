@@ -4,20 +4,15 @@ import Postbox
 import TelegramCore
 import SwiftSignalKit
 import AlertsUI
+import LockdownDialogs
 import ChatHistoryModel
-import ChatModeTypes
-import FoundationUtils
-import InAppSettings
+import FeatureNavigation
 import InputDataUI
 import LocalAnimations
-import Localization
-import MessageUtils
-import Strings
 import TelegramContext
-import TelegramTheme
 import TelegramUtils
-import RegramCore
-import RegramUI
+import Localization
+import RezaCore
 
 extension ChatController {
     func buildChatActionsMenu() -> ContextMenu? {
@@ -66,6 +61,21 @@ extension ChatController {
             }, itemImage: MenuAnimation.menu_create_group.value)
         } else {
             groupAdminsItem = nil
+        }
+
+        let selectMyMessagesItem: ContextMenuItem?
+        if RegramMessageSelectionPolicy.canSelectMyMessagesInGroup(
+            peer: peerViewMainPeer(peerView),
+            mode: mode,
+            isLogInteraction: chatInteraction.isLogInteraction,
+            disableSelectAbility: chatInteraction.disableSelectAbility
+        ) {
+            selectMyMessagesItem = ContextMenuItem(regramLocalizedString("menu.selectMyMessages", languageCode: appCurrentLanguage.primaryLanguage.languageCode), handler: { [weak chatInteraction] in
+                guard let chatInteraction else { return }
+                regramSelectAllMessagesFromAuthor(authorId: context.peerId, interaction: chatInteraction, isSelfAction: true)
+            }, itemImage: MenuAnimation.menu_select_messages.value)
+        } else {
+            selectMyMessagesItem = nil
         }
 
         switch self.mode {
@@ -121,6 +131,10 @@ extension ChatController {
 
                 if let groupAdminsItem {
                     items.append(groupAdminsItem)
+                }
+
+                if let selectMyMessagesItem {
+                    items.append(selectMyMessagesItem)
                 }
 
                 if let mainPeer = peerViewMainPeer(peerView) as? TelegramChannel, !mainPeer.isMonoForum {
@@ -303,6 +317,9 @@ extension ChatController {
             if let groupAdminsItem {
                 items.append(groupAdminsItem)
             }
+            if let selectMyMessagesItem {
+                items.append(selectMyMessagesItem)
+            }
             let threadId = self.chatLocation.threadId
             if let threadId = threadId, let threadData = chatInteraction.presentation.threadInfo, let peer = chatInteraction.peer {
                 if threadData.isOwnedByMe || peer.isAdmin {
@@ -345,11 +362,18 @@ extension ChatController {
             items = sidebarItems + (items.isEmpty ? [] : [ContextSeparatorItem()]) + items
         }
 
+        var translationItems: [ContextMenuItem] = []
         if let translation = chatTranslationMenuItem(chatInteraction: chatInteraction) {
+            translationItems.append(translation)
+        }
+        if let outgoingTranslation = chatOutgoingTranslationMenuItem(chatInteraction: chatInteraction) {
+            translationItems.append(outgoingTranslation)
+        }
+        if !translationItems.isEmpty {
             if !items.isEmpty {
                 items.insert(ContextSeparatorItem(), at: 0)
             }
-            items.insert(translation, at: 0)
+            items.insert(contentsOf: translationItems, at: 0)
         }
 
         let summaryProtected = peerViewMainPeer(peerView)?.isCopyProtected(cachedData: peerView.cachedData) ?? false
@@ -365,12 +389,11 @@ extension ChatController {
                 summaryItems.append(ContextMenuItem(regramLocalizedString("Summary.Action", languageCode: langCode), handler: { [weak self, weak chatInteraction] in
                     guard let chatInteraction else { return }
                     let _ = (chatInteraction.getMessages(Array(selectedIds), false) |> deliverOnMainQueue).start(next: { messages in
-                        let exportable = regramSummaryExportableMessages(messages)
-                        guard !exportable.isEmpty else {
+                        guard FeatureNavigationHooks.shared.canSummarizeRegramMessages?(messages) == true else {
                             alert(for: context.window, info: regramLocalizedString("Summary.Empty", languageCode: langCode))
                             return
                         }
-                        if let controller = RegramMessageSummaryController(context: context, messages: exportable, permitsTimeRange: true) {
+                        if let controller = FeatureNavigationHooks.shared.makeRegramSummaryController?(context, messages, true) {
                             (self?.navigationController ?? context.bindings.rootNavigation()).push(controller)
                         }
                     })
@@ -379,11 +402,11 @@ extension ChatController {
             summaryItems.append(ContextMenuItem(regramLocalizedString("Summary.RangeAction", languageCode: langCode), handler: { [weak self, weak chatInteraction] in
                 if !selectedIds.isEmpty, let chatInteraction {
                     let _ = (chatInteraction.getMessages(Array(selectedIds), false) |> deliverOnMainQueue).start(next: { messages in
-                        if let controller = RegramMessageSummaryRangeController(context: context, peerId: peerId, threadId: chatLocation.threadId, selectedMessages: regramSummaryExportableMessages(messages)) {
+                        if let controller = FeatureNavigationHooks.shared.makeRegramSummaryRangeController?(context, peerId, chatLocation.threadId, messages) {
                             (self?.navigationController ?? context.bindings.rootNavigation()).push(controller)
                         }
                     })
-                } else if let controller = RegramMessageSummaryRangeController(context: context, peerId: peerId, threadId: chatLocation.threadId) {
+                } else if let controller = FeatureNavigationHooks.shared.makeRegramSummaryRangeController?(context, peerId, chatLocation.threadId, []) {
                     (self?.navigationController ?? context.bindings.rootNavigation()).push(controller)
                 }
             }, itemImage: MenuAnimation.menu_collapse.value))
@@ -477,10 +500,14 @@ extension ChatController {
                 }
             }
         } else if chatInteraction.mode == .preview {
-            let peerId = chatInteraction.peerId
+            var peerId = chatInteraction.peerId
             var threadInfo: ThreadInfo?
             if case let .thread(data) = chatInteraction.chatLocation, data.threadId != Message.newTopicThreadId {
-                threadInfo = ThreadInfo(message: data, isChannelPost: false, isMonoforumPost: data.isMonoforumPost, isEmpty: false, contextHolder: chatLocationContextHolder)
+                if data.isMonoforumPost || data.peerId == context.peerId {
+                    peerId = PeerId(data.threadId)
+                } else {
+                    threadInfo = ThreadInfo(message: data, isChannelPost: false, isMonoforumPost: data.isMonoforumPost, isEmpty: false, contextHolder: chatLocationContextHolder)
+                }
             }
             navigationController?.modal?.close()
             ChatUIHooks.shared.pushPeerInfoObserved(context.bindings.rootNavigation(), context, peerId, threadInfo, nil, nil, nil, analyticsContext: origin)

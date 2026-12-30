@@ -1,4 +1,4 @@
-import RegramCore
+import RezaCore
 import Cocoa
 
 import TelegramCore
@@ -8,7 +8,8 @@ import SwiftSignalKit
 import TGUIKit
 import AVFoundation
 import AVKit
-import TelegramMedia
+import VideoPreload
+import LottiePlayer
 import Localization
 import TelegramTheme
 import TelegramContext
@@ -16,11 +17,10 @@ import TelegramUtils
 import ChatModeTypes
 import ChatHistoryModel
 import LocalAnimations
-import TelegramMediaUtils
-import AvatarUI
+import TelegramMediaImages
+import MediaFetchPolicy
+import MediaFileSaving
 import MessageUtils
-import InstantPageUI
-import SecureIdUtils
 import ColorPalette
 import InAppSettings
 import FoundationUtils
@@ -97,9 +97,22 @@ public class MGalleryVideoItem: MGalleryItem {
         return controller.mediaPlayer.videoQualityState()
     }
     
-    public override init(_ context: any AccountContextProtocol, _ entry: GalleryEntry, _ pagerSize: NSSize) {
-        controller = SVideoController(context: context, reference: entry.fileReference(entry.file!), message: entry.message, isProtected: !entry.regramCanExport(accountId: context.peerId.toInt64()), isControlsLimited: entry.message?.adAttribute != nil)
+    public init(_ context: any AccountContextProtocol, _ entry: GalleryEntry, _ pagerSize: NSSize, cachedPeerData: CachedPeerData? = nil) {
+        let resolvedFile = entry.file ?? TelegramMediaFile(
+            fileId: MediaId(namespace: Namespaces.Media.LocalFile, id: 0),
+            partialReference: nil,
+            resource: LocalFileMediaResource(fileId: 0),
+            previewRepresentations: [],
+            videoThumbnails: [],
+            immediateThumbnailData: nil,
+            mimeType: "video/mp4",
+            size: nil,
+            attributes: [],
+            alternativeRepresentations: []
+        )
+        controller = SVideoController(context: context, reference: entry.fileReference(resolvedFile), message: entry.message, isProtected: !entry.regramCanExport(accountId: context.peerId.toInt64(), cachedData: cachedPeerData), isControlsLimited: entry.message?.adAttribute != nil)
         super.init(context, entry, pagerSize)
+        self.cachedPeerData = cachedPeerData
 
         rotateDisposable.set((rotate.get() |> deliverOnMainQueue).start(next: { [weak self] orientation in
             guard let self, orientation != nil || self.controller.isLoaded() else {
@@ -173,7 +186,7 @@ public class MGalleryVideoItem: MGalleryItem {
         
         pausepip()
         
-        isPausedGlobalPlayer = GalleryHooks.shared.pauseGlobalAudio(context)
+        isPausedGlobalPlayer = isPausedGlobalPlayer || GalleryHooks.shared.pauseGlobalAudio(context)
 
         playbackRetention.appeared()
         restorePlayerIfNeeded()
@@ -223,15 +236,21 @@ public class MGalleryVideoItem: MGalleryItem {
         }
     }
 
+    func resumeGlobalAudioIfNeeded() {
+        if isPausedGlobalPlayer {
+            isPausedGlobalPlayer = false
+            GalleryHooks.shared.resumeGlobalAudio(context)
+        }
+    }
+
     public override func disappear(for view: NSView?) {
         guard isAppeared else { return }
         isAppeared = false
         super.disappear(for: view)
         regramQualityDisposable.set(nil)
         deactivateMediaControls()
-        if isPausedGlobalPlayer && controller.style != .pictureInPicture {
-            isPausedGlobalPlayer = false
-            GalleryHooks.shared.resumeGlobalAudio(context)
+        if controller.style != .pictureInPicture {
+            resumeGlobalAudioIfNeeded()
         }
         if controller.isLoaded() {
             if !controller.isPictureInPicture && controller.style != .pictureInPicture {

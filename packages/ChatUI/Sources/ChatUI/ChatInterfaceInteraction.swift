@@ -18,14 +18,12 @@ import MessageUtils
 import AlertsUI
 import LocalAnimations
 import TelegramCallsCore
-import StarsUI
-import BoostUI
 import AudioPlayerCore
 import ShortPeerRow
-import RegramCore
-import RegramServices
-import InputDataUI
+import RezaCore
+import RezaServices
 import AppAnalytics
+import FeatureNavigation
 import InputDataUI
 import LoomCore
 
@@ -68,6 +66,7 @@ public struct ChatPresentationUpdate: Equatable {
 
 public final class ChatInteraction: NSObject {
     public let regramServiceDisposable = MetaDisposable()
+    let regramSelectionDisposable = MetaDisposable()
     var regramQuickTranslationRequests: [MessageId: MetaDisposable] = [:]
 
     public var hidesCustomHeaderActions = false
@@ -376,17 +375,32 @@ public final class ChatInteraction: NSObject {
     
     
     
+    private let composerUpdates = MetaDisposable()
+    private var savesComposer = true
+
     public init(chatLocation: ChatLocation, context: any AccountContextProtocol, mode: ChatMode = .history, isLogInteraction: Bool = false, disableSelectAbility: Bool = false, isGlobalSearchMessage: Bool = false, isPeerSavedMessages: Bool = false) {
         self.context = context
         self.disableSelectAbility = disableSelectAbility || mode == .preview
         self.isLogInteraction = isLogInteraction
         self.isGlobalSearchMessage = isGlobalSearchMessage
         self.isPeerSavedMessages = isPeerSavedMessages
-        let initial = ChatPresentationInterfaceState(chatLocation: chatLocation, chatMode: mode)
+        var initial = ChatPresentationInterfaceState(chatLocation: chatLocation, chatMode: mode)
+        let composer = mode.customChatContents as? ChatCustomComposer
+        if let composer {
+            initial = initial.withUpdatedEffectiveInputState(composer.composerInput)
+        }
         self._presentation = Atomic(value: initial)
         self.publisher = ChatPresentationPublisher(initial: initial)
         super.init()
         
+        if let composer {
+            composerUpdates.set(composer.composerInputUpdates.start(next: { [weak self] input in
+                guard let self, self.presentation.interfaceState.inputState != input else { return }
+                self.update(animated: false) { state in
+                    state.updatedInterfaceState { $0.withUpdatedInputState(input) }
+                }
+            }))
+        }
         let signal = mediaPromise.get() |> deliverOnMainQueue |> mapToQueue { [weak self] (media) -> Signal<Void, NoError> in
             self?.sendMedia(media)
             return .single(Void())
@@ -458,6 +472,9 @@ public final class ChatInteraction: NSObject {
             }
         }
         _ = _presentation.swap(newValue)
+        if savesComposer, let composer = mode.customChatContents as? ChatCustomComposer, oldValue.interfaceState.inputState != newValue.interfaceState.inputState {
+            composer.composerInput = newValue.interfaceState.inputState
+        }
         revokePrivateComposerAnalytics()
         if !chatHasSameDeferredSendState(oldValue, presentation) {
             let unchangedInput = presentation.withUpdatedEffectiveInputState(oldValue.effectiveInput)
@@ -542,6 +559,9 @@ public final class ChatInteraction: NSObject {
     }
     public var reportMessages:(ReportReasonValue, [MessageId]) -> Void = { _, _ in }
     public var sendMessage: (Bool, Schedule?, AvailableMessageEffects.MessageEffect?) -> Void = { _, _, _ in }
+    var sendMessageFromEnter: ((Bool, Schedule?, AvailableMessageEffects.MessageEffect?) -> Void)?
+    var cancelAutoTranslate: (() -> Void)?
+    var isAutoTranslating: (() -> Bool)?
     var sendAIEditorResult: (() -> Void)?
     private(set) var appliedAIEditorDraft: ChatTextInputState?
 
@@ -621,14 +641,14 @@ public final class ChatInteraction: NSObject {
         }
     }
     public var sendMedias:([Media], ChatTextInputState, Bool, ChatTextInputState?, Bool, Schedule?, Bool, AvailableMessageEffects.MessageEffect?, Bool) -> Void = {_,_,_,_,_,_,_,_, _ in}
-    public var sendMediasWithAnalytics: (([Media], ChatTextInputState, Bool, ChatTextInputState?, Bool, Schedule?, Bool, AvailableMessageEffects.MessageEffect?, Bool, AnalyticsMediaSubmission?, Int) -> Void)?
-    public func sendMediasObserved(_ medias: [Media], _ caption: ChatTextInputState, _ collage: Bool, _ additionalText: ChatTextInputState?, _ silent: Bool, _ schedule: Schedule?, _ spoiler: Bool, _ effect: AvailableMessageEffects.MessageEffect?, _ leadingText: Bool, submission: AnalyticsMediaSubmission?, part: Int) {
+    public var sendMediasWithAnalytics: (([Media], ChatTextInputState, Bool, ChatTextInputState?, Bool, Schedule?, Bool, AvailableMessageEffects.MessageEffect?, Bool, AnalyticsMediaSubmission?, Int, Set<Int>) -> Void)?
+    public func sendMediasObserved(_ medias: [Media], _ caption: ChatTextInputState, _ collage: Bool, _ additionalText: ChatTextInputState?, _ silent: Bool, _ schedule: Schedule?, _ spoiler: Bool, _ effect: AvailableMessageEffects.MessageEffect?, _ leadingText: Bool, submission: AnalyticsMediaSubmission?, part: Int, spoilerIndices: Set<Int> = []) {
         let origin = captureAnalyticsContext(inherited: submission?.context ?? Analytics.shared.unresolvedContext())
         submission?.restrict(to: origin)
         let presentation = origin.beginPresentation()
         defer { presentation.end() }
         if let sendMediasWithAnalytics = sendMediasWithAnalytics {
-            sendMediasWithAnalytics(medias, caption, collage, additionalText, silent, schedule, spoiler, effect, leadingText, submission, part)
+            sendMediasWithAnalytics(medias, caption, collage, additionalText, silent, schedule, spoiler, effect, leadingText, submission, part, spoilerIndices)
         } else {
             submission?.discard()
             sendMedias(medias, caption, collage, additionalText, silent, schedule, spoiler, effect, leadingText)
@@ -933,7 +953,7 @@ public final class ChatInteraction: NSObject {
         } else {
             isWelcome = false
         }
-        return ChatRichTextDraftKey(accountId: context.account.id.int64, peerId: peerId.toInt64(), threadId: threadId, isWelcome: isWelcome, isCustomEditor: mode.customChatContents != nil || mode.customChatLink != nil, isWithoutHistory: self.hiddenChatsFloor != nil)
+        return ChatRichTextDraftKey(accountId: context.account.id.int64, peerId: peerId.toInt64(), threadId: threadId, isWelcome: isWelcome, isCustomEditor: mode.customChatContents != nil || mode.customChatLink != nil, isWithoutHistory: self.hiddenChatsFloor != nil, assistantConversation: (mode.customChatContents as? ChatCustomComposer)?.conversationId)
     }
     private let richTextDraftPromise = ValuePromise<InstantPage?>(nil, ignoreRepeated: false)
     private var persistentRichTextDraftId: EngineDataBuffer? {
@@ -994,6 +1014,12 @@ public final class ChatInteraction: NSObject {
         richTextDraftPromise.set(richTextDraft)
     }
     public func loadPersistentRichTextDraft() {
+        if let composer = mode.customChatContents as? ChatCustomComposer {
+            guard richTextDraft == nil, context.appConfiguration.isRichTextEditorEnabled, let data = composer.composerDocument,
+                  let page = ChatRichTextDraftEntry.assistantPage(from: data) else { return }
+            setRichTextDraft(page, persist: false)
+            return
+        }
         guard self.hiddenChatsFloor == nil, richTextDraft == nil, let id = persistentRichTextDraftId else {
             return
         }
@@ -1017,7 +1043,19 @@ public final class ChatInteraction: NSObject {
             self.richTextDraftPromise.set(page)
         })
     }
+    func storeAssistantDocument(_ page: InstantPage?, in composer: ChatCustomComposer) -> Bool {
+        guard let page else { return composer.storeComposerDocument(nil, media: []) }
+        guard let data = ChatRichTextDraftEntry.assistantDocument(page) else { return false }
+        if composer.composerDocument == data { return true }
+        let media = richTextOutgoing(from: page).media.sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }.map(\.value)
+        return composer.storeComposerDocument(data, media: media)
+    }
+
     private func storePersistentRichTextDraft(_ page: InstantPage?, threadId: Int64?) {
+        if let composer = mode.customChatContents as? ChatCustomComposer {
+            _ = storeAssistantDocument(page, in: composer)
+            return
+        }
         guard self.hiddenChatsFloor == nil else {
             return
         }
@@ -1158,6 +1196,14 @@ public final class ChatInteraction: NSObject {
         }, completion: { [weak self] messages, journey in
             guard let self, self.presentation.selectionState?.selectedIds == ids else { journey?.discard(); return }
             self.forwardMessagesObserved(messages, analyticsContext: origin, entry: .messageSelection, journey: journey)
+        })
+    }
+
+    public func forceForwardSelectedMessages() {
+        guard let ids = presentation.selectionState?.selectedIds, !ids.isEmpty else { return }
+        _ = (context.account.postbox.messagesAtIds(Array(ids)) |> deliverOnMainQueue).startStandalone(next: { [weak self] messages in
+            guard let self, self.presentation.selectionState?.selectedIds == ids else { return }
+            regramForceForwardMessages(messages, interaction: self, directToSavedMessages: false, resetSelection: true)
         })
     }
     
@@ -1491,7 +1537,16 @@ public final class ChatInteraction: NSObject {
     }
 
     public func processBotKeyboard(with keyboardMessage:Message) ->ReplyMarkupInteractions {
-        if let attribute = keyboardMessage.replyMarkup, !isLogInteraction {
+        return messageButtonInteractions(with: keyboardMessage, flags: keyboardMessage.replyMarkup?.flags)
+    }
+
+    func processRichTextButton(_ button: ReplyMarkupButton, in message: Message) {
+        guard !isLogInteraction else { return }
+        messageButtonInteractions(with: message, flags: [.inline]).proccess(button, { _ in })
+    }
+
+    private func messageButtonInteractions(with keyboardMessage: Message, flags: ReplyMarkupMessageFlags?) -> ReplyMarkupInteractions {
+        if let flags, !isLogInteraction {
             
             let context = self.context
             _ = self.peerId
@@ -1500,7 +1555,7 @@ public final class ChatInteraction: NSObject {
             
             return ReplyMarkupInteractions(context: context, proccess: { [weak self] (button, progress) in
                 if let strongSelf = self {
-                    if attribute.flags.contains(.inline), !strongSelf.allowMessageButtonAction(keyboardMessage) {
+                    if flags.contains(.inline), !strongSelf.allowMessageButtonAction(keyboardMessage) {
                         return
                     }
                     switch button.action {
@@ -1521,7 +1576,7 @@ public final class ChatInteraction: NSObject {
                     case .requestPhone:
                         FastSettings.requstPermission(with: .contact, for: keyboardMessage.id.peerId, success: { [weak strongSelf] in
                             strongSelf?.shareSelfContact(nil)
-                            if attribute.flags.contains(.once) {
+                            if flags.contains(.once) {
                                 strongSelf?.update({$0.updatedInterfaceState({$0.withUpdatedMessageActionsState({$0.withUpdatedClosedButtonKeyboardMessageId(keyboardMessage.id)})})})
                             }
                         })
@@ -1586,7 +1641,7 @@ public final class ChatInteraction: NSObject {
                     default:
                         break
                     }
-                    if attribute.flags.contains(.once) {
+                    if flags.contains(.once) {
                         strongSelf.update({$0.updatedInterfaceState({$0.withUpdatedMessageActionsState({$0.withUpdatedClosedButtonKeyboardMessageId(keyboardMessage.id)})})})
                     }
                 }
@@ -1721,6 +1776,7 @@ public final class ChatInteraction: NSObject {
         }
         
         if mode.customChatContents != nil || mode.customChatLink != nil {
+            if force { (mode.customChatContents as? ChatCustomComposer)?.flushComposer() }
             return
         }
         
@@ -1742,7 +1798,7 @@ public final class ChatInteraction: NSObject {
         let semaphore = DispatchSemaphore(value: 0)
         
         let disposable = s.start(completed: {
-            AppActions.perform(.chatInterfaceSetTempState, context, (ChatInterfaceTempState(editState: interfaceState.editState), peerId))
+            AppActions.perform(.chatInterfaceSetTempState, context, (ChatInterfaceTempState(editState: interfaceState.editState), peerId, threadId))
             if sync {
                 semaphore.signal()
             }
@@ -1758,13 +1814,17 @@ public final class ChatInteraction: NSObject {
 
     deinit {
         regramServiceDisposable.dispose()
+        regramSelectionDisposable.dispose()
        clean()
     }
     
     public func clean() {
+        regramSelectionDisposable.set(nil)
         let quickTranslationRequests = regramQuickTranslationRequests
         regramQuickTranslationRequests.removeAll()
         for request in quickTranslationRequests.values { request.dispose() }
+        composerUpdates.dispose()
+        savesComposer = false
         invalidateDeferredSendActions()
         dateHeaderActions.reset()
         forwardSelection.reset()
@@ -1797,6 +1857,9 @@ public final class ChatInteraction: NSObject {
         self.forwardMessagesWithJourney = nil
         self.reportMessages = { _, _ in }
         self.sendMessage = { _, _, _ in }
+        self.sendMessageFromEnter = nil
+        self.cancelAutoTranslate = nil
+        self.isAutoTranslating = nil
         self.sendAIEditorResult = nil
         self.sendMessageWithAnalytics = nil
         self.sendPlainText = { _ in }
@@ -2003,31 +2066,59 @@ public func sendMessageMenuItems(chatInteraction: ChatInteraction, analyticsCont
 
     var items:[ContextMenuItem] = []
 
-    if !peer.isSecretChat, presentation.interfaceState.editState == nil, chatInteraction.richTextDraft == nil, !presentation.effectiveInput.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        let settings = RegramPreferences.shared.settings(accountId: context.peerId.toInt64())
-        let target = RegramOutgoingTranslationPolicy.language(settings: settings, accountId: context.peerId.toInt64(), peerId: peer.id.toInt64())
-        let language = target.flatMap { Locale(identifier: appCurrentLanguage.primaryLanguage.languageCode).localizedString(forIdentifier: $0) } ?? target ?? "…"
+    if !peer.isSecretChat, presentation.interfaceState.editState == nil, chatInteraction.richTextDraft == nil {
+        let accountId = context.peerId.toInt64()
+        let rawPeerId = peer.id.toInt64()
+        let settings = RegramPreferences.shared.settings(accountId: accountId)
+        let target = RegramOutgoingTranslationPolicy.language(settings: settings, accountId: accountId, peerId: rawPeerId)
+        let autoTranslateOnEnter = RegramOutgoingTranslationPolicy.autoTranslateOnEnter(settings: settings, accountId: accountId, peerId: rawPeerId)
+        let languageCode = appCurrentLanguage.primaryLanguage.languageCode
+        let language = target.flatMap { Locale(identifier: languageCode).localizedString(forIdentifier: $0) } ?? target ?? "…"
+        let hasText = !presentation.effectiveInput.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let chooseLanguage = {
-            guard deferredSendAction.isAvailable, let controller = FeatureNavigationHooks.shared.makeRegramController(context, "outgoingTranslation/" + String(peer.id.toInt64())) else { return }
+            guard deferredSendAction.isAvailable, let controller = FeatureNavigationHooks.shared.makeRegramController(context, "outgoingTranslation/" + String(rawPeerId)) else { return }
             context.bindings.rootNavigation().push(controller)
         }
-        items.append(ContextMenuItem(L.chat.translateTo(language), handler: {
-            guard deferredSendAction.isAvailable else { return }
-            guard target != nil else { chooseLanguage(); return }
-            _ = regramPresentOutgoingTranslation(context: context, interaction: chatInteraction, applyToDraft: true, completion: { translated in
-                chatInteraction.update { $0.withUpdatedEffectiveInputState(translated) }
-            })
-        }, itemImage: MenuAnimation.menu_translate.value))
-        items.append(ContextMenuItem(regramLocalizedString("outgoingTranslation.changeLanguage", languageCode: appCurrentLanguage.primaryLanguage.languageCode), handler: chooseLanguage, itemImage: MenuAnimation.menu_translate.value))
+        if hasText {
+            if autoTranslateOnEnter, target != nil {
+                items.append(ContextMenuItem(regramLocalizedString("outgoingTranslation.sendOriginal", languageCode: languageCode), handler: {
+                    guard deferredSendAction.takeIfCurrent() else { return }
+                    let presentation = getAnalyticsContext().beginPresentation()
+                    defer { presentation.end() }
+                    send(false, nil)
+                }, itemImage: MenuAnimation.menu_send_now.value))
+            }
+            items.append(ContextMenuItem(L.chat.translateTo(language), handler: {
+                guard deferredSendAction.isAvailable else { return }
+                guard target != nil else { chooseLanguage(); return }
+                _ = regramPresentOutgoingTranslation(context: context, interaction: chatInteraction, applyToDraft: true, completion: { translated in
+                    chatInteraction.update { $0.withUpdatedEffectiveInputState(translated) }
+                })
+            }, itemImage: MenuAnimation.menu_translate.value))
+        }
+        items.append(ContextMenuItem(regramLocalizedString("outgoingTranslation.autoSendOnEnter", languageCode: languageCode), handler: {
+            let nextEnabled = !autoTranslateOnEnter
+            RegramPreferences.shared.update(accountId: accountId) { updated in
+                RegramOutgoingTranslationPolicy.setAutoTranslateOnEnter(nextEnabled, settings: &updated, accountId: accountId, peerId: rawPeerId)
+            }
+            if nextEnabled, target == nil {
+                chooseLanguage()
+            }
+        }, state: autoTranslateOnEnter ? .on : nil, itemImage: MenuAnimation.menu_translate.value))
+        let changeTitle = target == nil ? regramLocalizedString("outgoingTranslation.changeLanguage", languageCode: languageCode) : regramLocalizedString("outgoingTranslation.changeLanguage", languageCode: languageCode) + " (\(language))"
+        items.append(ContextMenuItem(changeTitle, handler: chooseLanguage, itemImage: MenuAnimation.menu_translate.value))
     }
 
     if peer.id != context.account.peerId {
-        items.append(ContextMenuItem(L.chat.sendWithoutSound, handler: {
+        let item = ContextMenuItem(L.chat.sendWithoutSound, handler: {
             guard deferredSendAction.takeIfCurrent() else { return }
             let presentation = getAnalyticsContext().beginPresentation()
             defer { presentation.end() }
             send(true, nil)
-        }, itemImage: MenuAnimation.menu_mute.value))
+        }, itemImage: MenuAnimation.menu_mute.value)
+        item.keyEquivalent = ChatSilentSendShortcut.keyEquivalent
+        item.keyEquivalentModifierMask = ChatSilentSendShortcut.modifierFlags
+        items.append(item)
     }
 
     switch chatInteraction.mode {

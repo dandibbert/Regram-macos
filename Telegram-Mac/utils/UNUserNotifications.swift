@@ -3,6 +3,7 @@ import UserNotifications
 import SwiftSignalKit
 import TelegramCore
 import Postbox
+import NotificationsCore
 import TGUIKit
 import ApiCredentials
 import AppKit
@@ -98,7 +99,16 @@ class UNUserNotifications : NSObject {
                 return
             }
             
-            closeAllModals()
+            if let window = manager.find(accountId)?.window {
+                closeAllModals(window: window)
+            } else {
+                closeAllModals()
+            }
+            
+            if isKeywordMonitorNotification(userInfo) {
+                self.bindings.navigateToMessage(account, messageId, keywordMonitorThreadId(userInfo))
+                return
+            }
             
             if let text = replyText {
                 let reply: (PeerId, MessageId?) -> Void = { peerId, replyToMessageId in
@@ -166,16 +176,6 @@ class UNUserNotifications : NSObject {
 
     }
 
-    static func notificationPeerId(_ userInfo: [AnyHashable: Any]) -> PeerId? {
-        if let messageId = getNotificationMessageId(userInfo: userInfo, for: "reply") {
-            return messageId.peerId
-        }
-        if let id = userInfo["story.peer.id"] as? Int64, let namespace = userInfo["story.peer.namespace"] as? Int32 {
-            return PeerId(namespace: PeerId.Namespace._internalFromInt32Value(namespace), id: PeerId.Id._internalFromInt64Value(id))
-        }
-        return nil
-    }
-    
     func authorize(completion:@escaping(UNUserNotifications)->Void) {
         
     }
@@ -218,14 +218,21 @@ final class UNUserNotificationsOld : UNUserNotifications, NSUserNotificationCent
         guard !manager._lockedValue.passcodeLock else {
             return
         }
-        if let userInfo = notification.userInfo, let timestamp = userInfo["timestamp"] as? Int32, let _ = userInfo["accountId"] as? Int64, let messageId = getNotificationMessageId(userInfo: userInfo, for: "reply") {
+        if let userInfo = notification.userInfo, let timestamp = userInfo["timestamp"] as? Int32, let rawAccountId = userInfo["accountId"] as? Int64, let messageId = getNotificationMessageId(userInfo: userInfo, for: "reply") {
             
-            bindings.applyMaxReadIndexInteractively(MessageIndex(id: messageId, timestamp: timestamp))
+            bindings.applyMaxReadIndexInteractively(AccountRecordId(rawValue: rawAccountId), MessageIndex(id: messageId, timestamp: timestamp))
         }
     }
     
+    func userNotificationCenter(_ center: NSUserNotificationCenter, shouldPresent notification: NSUserNotification) -> Bool {
+        isKeywordMonitorNotification(notification.userInfo ?? [:])
+    }
+
     func userNotificationCenter(_ center: NSUserNotificationCenter, didActivate notification: NSUserNotification) {
         center.removeDeliveredNotification(notification)
+        if let userInfo = notification.userInfo, isKeywordMonitorNotification(userInfo) {
+            activateNotification(userInfo: userInfo)
+        }
     }
     override func authorize(completion:@escaping(UNUserNotifications)->Void) {
         completion(self)
@@ -258,7 +265,7 @@ final class UNUserNotificationsOld : UNUserNotifications, NSUserNotificationCent
         }
         queue.async {
             for notification in NSUserNotificationCenter.default.deliveredNotifications {
-                if let peerId = UNUserNotifications.notificationPeerId(notification.userInfo ?? [:]), peerIds.contains(peerId) {
+                if let peerId = notificationPeerId(notification.userInfo ?? [:]), peerIds.contains(peerId) {
                     NSUserNotificationCenter.default.removeDeliveredNotification(notification)
                 }
             }
@@ -419,7 +426,7 @@ final class UNUserNotificationsNew : UNUserNotifications, UNUserNotificationCent
             let manager = UNUserNotificationCenter.current()
             manager.getDeliveredNotifications(completionHandler: { notifications in
                 let identifiers = notifications.filter { notification in
-                    return UNUserNotifications.notificationPeerId(notification.request.content.userInfo).map { peerIds.contains($0) } ?? false
+                    return notificationPeerId(notification.request.content.userInfo).map { peerIds.contains($0) } ?? false
                 }.map { $0.request.identifier }
                 if !identifiers.isEmpty {
                     manager.removeDeliveredNotifications(withIdentifiers: identifiers)
@@ -427,7 +434,7 @@ final class UNUserNotificationsNew : UNUserNotifications, UNUserNotificationCent
             })
             manager.getPendingNotificationRequests(completionHandler: { requests in
                 let identifiers = requests.filter { request in
-                    return UNUserNotifications.notificationPeerId(request.content.userInfo).map { peerIds.contains($0) } ?? false
+                    return notificationPeerId(request.content.userInfo).map { peerIds.contains($0) } ?? false
                 }.map { $0.identifier }
                 if !identifiers.isEmpty {
                     manager.removePendingNotificationRequests(withIdentifiers: identifiers)

@@ -207,9 +207,10 @@ final class ChatLoomBubbleImages {
         }
     }
 
-    func sticker(_ file: TelegramMediaFile, account: Account, size: CGSize, fallback: String = "") -> String? {
+    func sticker(_ file: TelegramMediaFile, account: Account, size: CGSize, message: Message? = nil, fallback: String = "") -> String? {
         let scale = System.backingScale
-        let name = "\(prefix)sticker.\(file.fileId.id).\(file.resource.id.stringRepresentation).\(size.width).\(size.height).\(scale)"
+        let messageKey = message.map { ".\($0.id.peerId.toInt64()).\($0.id.namespace).\($0.id.id)" } ?? ""
+        let name = "\(prefix)sticker.\(file.fileId.id).\(file.resource.id.stringRepresentation)\(messageKey).\(size.width).\(size.height).\(scale)"
         if let index = entries.index(forKey: name) {
             let stored = entries.keys[index]
             retain(stored)
@@ -230,7 +231,12 @@ final class ChatLoomBubbleImages {
         }
         let placeholder = bundled ?? Self.stickerPlaceholder(fallback, size: size, scale: scale)
         let cached = placeholder.map { TransformImageResult($0, bundled != nil) }
-        let source = LoomMessageImages.emoji(postbox: account.postbox, file: file, scale: scale)
+        let source: LoomMessageImages.Source
+        if let message {
+            source = LoomMessageImages.staticSticker(postbox: account.postbox, reference: .message(message: MessageReference(message), media: file), scale: scale)
+        } else {
+            source = LoomMessageImages.emoji(postbox: account.postbox, file: file, scale: scale)
+        }
         let dimensions = source.dimensions.width > 0 && source.dimensions.height > 0 ? source.dimensions : size
         let arguments = TransformImageArguments(corners: ImageCorners(), imageSize: dimensions.aspectFitted(size),
                                                 boundingSize: size, intrinsicInsets: NSEdgeInsets(), scale: scale)
@@ -575,13 +581,17 @@ enum ChatLoomReplyBar {
     }
 
     private static var cache: [Key: CGImage] = [:]
+    private static let cacheLock = NSLock()
     static let cacheLimit = 64
 
     static func image(colors: PeerNameColors.Colors, size: CGSize, scale: CGFloat) -> CGImage? {
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0, size.height <= 4096,
               scale.isFinite, scale > 0 else { return nil }
         let key = Key(colors: [colors.main, colors.secondary, colors.tertiary].map { $0?.argb ?? 0 }, width: size.width, height: size.height, scale: scale)
-        if let cached = cache[key] { return cached }
+        cacheLock.lock()
+        let cached = cache[key]
+        cacheLock.unlock()
+        if let cached { return cached }
         let image = generateImage(size, contextGenerator: { size, ctx in
             ctx.clear(CGRect(origin: .zero, size: size))
             ctx.translateBy(x: 0, y: size.height)
@@ -591,8 +601,10 @@ enum ChatLoomReplyBar {
                                tintColor: colors.main, secondaryTintColor: colors.secondary, tertiaryTintColor: colors.tertiary)
         }, scale: scale)
         guard let image else { return nil }
+        cacheLock.lock()
         if cache.count >= cacheLimit { cache.removeAll(keepingCapacity: true) }
         cache[key] = image
+        cacheLock.unlock()
         return image
     }
 }
@@ -648,6 +660,7 @@ struct ChatLoomTextBubble {
         let suffix: String
         let text: Text
         var morph = false
+        var updatesImmediately = false
     }
 
     enum Region: String {
@@ -995,27 +1008,48 @@ struct ChatLoomTextBubble {
         parts += extras.parts.map { ($0.suffix, $0.text) }
         let textUse = families.intersection([.links, .entities, .richText])
         var links: [String: Link] = [:]
-        guard parts.count <= remainingEntries else { return .textRejected }
         var batch: [(id: String, layout: LoomHostTextLayout)] = []
         batch.reserveCapacity(parts.count)
-        for (part, text) in parts {
+        var sliceRanges: [(start: Int, yOffsets: [CGFloat], heights: [CGFloat])] = []
+        sliceRanges.reserveCapacity(parts.count)
+        for (partIndex, (part, text)) in parts.enumerated() {
             let id = "\(prefix).\(part)"
+            let baseLayout: LoomHostTextLayout
+            var revealHandler: (() -> Void)?
             if let legacy = text.legacy, let prebuilt = ChatLoomDrawnRichTextHost.prebuilt(legacy, id: id, palette: palette) {
                 links.merge(prebuilt.links) { current, _ in current }
-                batch.append((id, prebuilt.layout))
-                continue
-            }
-            let table: (ranges: [(range: NSRange, target: String)], values: [String: Link])
-            if textUse.contains(.links) {
-                table = Self.links(text.layout, prefix: id)
+                baseLayout = prebuilt.layout
+                revealHandler = ChatLoomDrawnRichTextHost.entry(legacy)?.onSpoilerReveal
             } else {
-                table = ([], [:])
+                let table: (ranges: [(range: NSRange, target: String)], values: [String: Link])
+                if textUse.contains(.links) {
+                    table = Self.links(text.layout, prefix: id)
+                } else {
+                    table = ([], [:])
+                }
+                guard let layout = Self.hostLayout(text.layout, drawingSize: text.drawingSize, paletteIdentity: palette,
+                                                   families: textUse, links: table.ranges, fold: text.fold) else { return .unsupported }
+                links.merge(table.values) { current, _ in current }
+                baseLayout = layout
             }
-            guard let layout = Self.hostLayout(text.layout, drawingSize: text.drawingSize, paletteIdentity: palette,
-                                               families: textUse, links: table.ranges, fold: text.fold) else { return .unsupported }
-            links.merge(table.values) { current, _ in current }
-            batch.append((id, layout))
+            let allowsSlicing = (partIndex == 0 && !hidesBody) || (partIndex >= partStart && !part.hasPrefix("~"))
+            let slices = allowsSlicing
+                ? ChatLoomTextSlices.slice(baseLayout, source: text.layout, fold: text.fold, drawingSize: text.drawingSize, onSpoilerReveal: revealHandler)
+                : [ChatLoomTextSlices.Slice(yOffset: 0, layout: baseLayout)]
+            let batchStart = batch.count
+            var yOffsets: [CGFloat] = []
+            var heights: [CGFloat] = []
+            yOffsets.reserveCapacity(slices.count)
+            heights.reserveCapacity(slices.count)
+            for (sliceIndex, slice) in slices.enumerated() {
+                let sliceId = slices.count == 1 ? id : "\(id)#\(sliceIndex)"
+                batch.append((sliceId, slice.layout))
+                yOffsets.append(slice.yOffset)
+                heights.append(slice.layout.size.height)
+            }
+            sliceRanges.append((batchStart, yOffsets, heights))
         }
+        guard batch.count <= remainingEntries else { return .textRejected }
         let admitted: ChatLoomAdmittedTexts
         switch ChatLoomAdmittedTexts.admit(batch, in: registry, remainingEntries: remainingEntries, remainingCost: remainingCost,
                                            observeAdmission: observeAdmission) {
@@ -1053,24 +1087,57 @@ struct ChatLoomTextBubble {
         let registrations = admitted.registrations(appending: chromeRegistrations)
         let stateFrame = state?.frame ?? .zero
         let readFrame = read?.frame ?? .zero
-        func partValue(_ text: Text, flags: Value, spans: Value) -> Value {
+        func partValue(origin: CGPoint, flags: Value, spans: Value) -> Value {
             .record(LoomRecord(shape: Self.partShape, values: [
-                flags, spans, ChatLoomDrawnRecord.number(text.origin.x), ChatLoomDrawnRecord.number(text.origin.y)
+                flags, spans, ChatLoomDrawnRecord.number(origin.x), ChatLoomDrawnRecord.number(origin.y)
             ]))
         }
         var blockValues: [Value] = []
-        if !hidesBody, body.fold?.blockID != nil {
-            blockValues.append(partValue(body, flags: body.flags, spans: spans[0]))
+        var partValues: [Value] = []
+        let bodyRange = sliceRanges[0]
+        let bodyCount = bodyRange.yOffsets.count
+        let bodyPrimaryFlags = ChatLoomTextSlices.slicedFlags(body.flags, index: 0, height: bodyRange.heights[0], count: bodyCount)
+        if !hidesBody {
+            if body.fold?.blockID != nil {
+                for sliceIndex in 0 ..< bodyCount {
+                    let flags = ChatLoomTextSlices.slicedFlags(body.flags, index: sliceIndex, height: bodyRange.heights[sliceIndex], count: bodyCount)
+                    let origin = body.origin.offsetBy(dx: 0, dy: bodyRange.yOffsets[sliceIndex])
+                    blockValues.append(partValue(origin: origin, flags: flags, spans: spans[bodyRange.start + sliceIndex]))
+                }
+            } else if bodyCount > 1 {
+                for sliceIndex in 1 ..< bodyCount {
+                    let flags = ChatLoomTextSlices.slicedFlags(body.flags, index: sliceIndex, height: bodyRange.heights[sliceIndex], count: bodyCount)
+                    let origin = body.origin.offsetBy(dx: 0, dy: bodyRange.yOffsets[sliceIndex])
+                    partValues.append(partValue(origin: origin, flags: flags, spans: spans[bodyRange.start + sliceIndex]))
+                }
+            }
         }
-        let partValues = extras.parts.enumerated().compactMap { index, part -> Value? in
-            guard !part.suffix.hasPrefix("~") else { return nil }
+        for (index, part) in extras.parts.enumerated() {
+            guard !part.suffix.hasPrefix("~") else { continue }
+            let range = sliceRanges[partStart + index]
+            let count = range.yOffsets.count
             if part.text.fold?.blockID != nil {
-                blockValues.append(partValue(part.text, flags: part.text.flags, spans: spans[partStart + index]))
-                return nil
+                for sliceIndex in 0 ..< count {
+                    let flags = ChatLoomTextSlices.slicedFlags(part.text.flags, index: sliceIndex, height: range.heights[sliceIndex], count: count)
+                    let origin = part.text.origin.offsetBy(dx: 0, dy: range.yOffsets[sliceIndex])
+                    blockValues.append(partValue(origin: origin, flags: flags, spans: spans[range.start + sliceIndex]))
+                }
+                continue
             }
             let morph = part.morph || part.suffix == "ptv" || part.suffix == "pa"
-            let flags: Value = morph ? .record(LoomRecord(shape: Self.morphFlagsShape, values: [.string(part.suffix)])) : part.text.flags
-            return partValue(part.text, flags: flags, spans: spans[partStart + index])
+            let baseFlags: Value
+            if part.updatesImmediately {
+                baseFlags = .record(LoomRecord(["immediate": .bool(true)]))
+            } else if morph {
+                baseFlags = .record(LoomRecord(shape: Self.morphFlagsShape, values: [.string(part.suffix)]))
+            } else {
+                baseFlags = part.text.flags
+            }
+            for sliceIndex in 0 ..< count {
+                let flags = ChatLoomTextSlices.slicedFlags(baseFlags, index: sliceIndex, height: range.heights[sliceIndex], count: count)
+                let origin = part.text.origin.offsetBy(dx: 0, dy: range.yOffsets[sliceIndex])
+                partValues.append(partValue(origin: origin, flags: flags, spans: spans[range.start + sliceIndex]))
+            }
         }
         let markValues = extras.marks.enumerated().map { index, mark -> Value in
             ChatLoomDrawnRecord.mark(names[markStart + index], frame: mark.frame)
@@ -1082,10 +1149,12 @@ struct ChatLoomTextBubble {
         let placedValues: [Value] = extras.media.map { placed in
             ChatLoomDrawnRecord.media(placed.source, frame: placed.frame)
         }
+        let timeSpan = time == nil ? Value.list([]) : spans[sliceRanges[1].start]
+        let editSpan = edit == nil ? Value.null : spans[sliceRanges[editIndex].start]
         var record = LoomRecord(shape: Self.shape, values: [
             ChatLoomDrawnRecord.number(assetScale), .list(boxValues), chromeValue, .bool(shape == .direct),
             ChatLoomDrawnRecord.number(time?.origin.x ?? 0), ChatLoomDrawnRecord.number(time?.origin.y ?? 0),
-            edit == nil ? .null : spans[editIndex], ChatLoomDrawnRecord.number(edit?.origin.x ?? 0), ChatLoomDrawnRecord.number(edit?.origin.y ?? 0),
+            editSpan, ChatLoomDrawnRecord.number(edit?.origin.x ?? 0), ChatLoomDrawnRecord.number(edit?.origin.y ?? 0),
             .string(names[0]), .string(fillMode), ChatLoomDrawnRecord.number(frame.height), .bool(isList), .list(markValues),
             .string(backdrop.maskName ?? names[1]), .list(placedValues), .list(partValues),
             readIndex.map { .string(names[$0]) } ?? .null,
@@ -1093,7 +1162,7 @@ struct ChatLoomTextBubble {
             ChatLoomDrawnRecord.number(readFrame.minX), ChatLoomDrawnRecord.number(readFrame.minY),
             ChatLoomDrawnRecord.number(stateFrame.height), .string(slice), stateIndex.map { .string(names[$0]) } ?? .null,
             ChatLoomDrawnRecord.number(stateFrame.width), ChatLoomDrawnRecord.number(stateFrame.minX), ChatLoomDrawnRecord.number(stateFrame.minY),
-            spans[0], body.flags, time == nil ? .list([]) : spans[1], ChatLoomDrawnRecord.number(body.origin.x),
+            spans[bodyRange.start], bodyPrimaryFlags, timeSpan, ChatLoomDrawnRecord.number(body.origin.x),
             ChatLoomDrawnRecord.number(body.origin.y), ChatLoomDrawnRecord.number(frame.width),
             ChatLoomDrawnRecord.number(frame.minX), ChatLoomDrawnRecord.number(frame.minY)
         ])
@@ -1116,7 +1185,7 @@ struct ChatLoomTextBubble {
         if let typingDots = extras.typingDots { record["typingDots"] = typingDots }
         if hidesBody { record["hb"] = .bool(true) }
         if !blockValues.isEmpty { record["blocks"] = .list(blockValues) }
-        if extras.parts.contains(where: { $0.suffix.hasPrefix("~") }) { record["x5t"] = .list(extras.parts.indices.map { spans[partStart + $0] }) }
+        if extras.parts.contains(where: { $0.suffix.hasPrefix("~") }) { record["x5t"] = .list(extras.parts.indices.map { spans[sliceRanges[partStart + $0].start] }) }
         let value = Value.record(record)
         committed = true
         return .registered(Registered(verificationSnapshot: verificationSnapshot, value: value, registrations: registrations, cost: cost + chromeCost,
@@ -1197,6 +1266,7 @@ final class ChatLoomDrawnRows {
     let showsHostedBackdrops: Bool
     let families: ChatLoomBubbleFamilies
     var rowItem: ((Int) -> HostedRowItem?)?
+    var onCompactAdmitRejected: ((Int) -> Void)?
     lazy var visual = ChatLoomVisualStore(owner: self)
     lazy var serviceState = ChatLoomDrawnServiceState()
     lazy var cardState = ChatLoomDrawnCardState()
@@ -1400,6 +1470,7 @@ final class ChatLoomDrawnRows {
 
     func mediaControl(source: String, size: NSSize) -> LoomNativeControl? {
         if source == ChatLoomDrawnStarsReactionEffect.source { return ChatLoomDrawnStarsReactionEffect() }
+        if let control = ChatDrawnWidgetControl.make(owner: self, source: source, size: size) { return control }
         if let control = ChatLoomDrawnRowChrome.control(source: source, owner: self, size: size) { return control }
         if let control = ChatLoomDrawnService.mediaControl(owner: self, source: source, size: size) { return control }
         if let control = ChatLoomDrawnAudioLive.live(for: self)?.control(source: source, size: size) { return control }
@@ -1524,7 +1595,7 @@ final class ChatLoomDrawnRows {
                     shareFrame = CGRect(x: x, y: bubble.maxY - side + 3, width: side, height: side)
                 } else {
                     let stamp = item.drawnStampFrame
-                    let y = stacked ? max(34, stamp.maxY) : stamp.maxY
+                    let y = stacked ? stamp.maxY + 34 : stamp.maxY
                     shareFrame = CGRect(x: item.width - 20.0 - side, y: y, width: side, height: side)
                 }
                 let frame = ChatRowGeometry.quickTranslationFrame(shareFrame: shareFrame, stacked: stacked, rowHeight: item.height)
@@ -1631,18 +1702,24 @@ final class ChatLoomDrawnRows {
             default: return .hosted
             }
         case let .card(row):
-            guard acceptsCard(row) else { return .hosted }
+            guard acceptsCard(row) else {
+                onCompactAdmitRejected?(key)
+                return .hosted
+            }
             nextRegistration += 1
             switch row.admit(key: key, revision: presentation.revision, prefix: "\(scope)/\(key).\(nextRegistration)", palette: palette, owner: self,
                              remainingEntries: committedEntryLimit - committedEntries, remainingCost: committedCostLimit - committedCost) {
             case let .registered(registered): return .drawn(registered)
             case .textRejected: return .capacityRejected
-            default: return .hosted
+            default:
+                onCompactAdmitRejected?(key)
+                return .hosted
             }
         case let .audio(audio):
             guard admits(audio.families, key: key) else {
                 if measures { familyRejects += 1 }
                 rejection = "family"
+                onCompactAdmitRejected?(key)
                 return .hosted
             }
             nextRegistration += 1
@@ -1658,14 +1735,17 @@ final class ChatLoomDrawnRows {
             case .unsupported:
                 if measures { unsupportedRejects += 1 }
                 rejection = "unsupported"
+                onCompactAdmitRejected?(key)
                 return .hosted
             default:
+                onCompactAdmitRejected?(key)
                 return .hosted
             }
         case let .bubble(bubble):
             guard admits(bubble.families, key: key) else {
                 if measures { familyRejects += 1 }
                 rejection = "family"
+                onCompactAdmitRejected?(key)
                 return .hosted
             }
             nextRegistration += 1
@@ -1691,11 +1771,13 @@ final class ChatLoomDrawnRows {
                 if measures { unsupportedRejects += 1 }
                 rejection = "unsupported"
             }
+            onCompactAdmitRejected?(key)
             return .hosted
         case let .visual(bubble):
             guard admits(bubble.families, key: key) else {
                 if measures { familyRejects += 1 }
                 rejection = "family"
+                onCompactAdmitRejected?(key)
                 return .hosted
             }
             nextRegistration += 1
@@ -1719,11 +1801,13 @@ final class ChatLoomDrawnRows {
                 if measures { unsupportedRejects += 1 }
                 rejection = "unsupported"
             }
+            onCompactAdmitRejected?(key)
             return .hosted
         case let .sticker(sticker):
             guard admits(sticker.families, key: key) else {
                 if measures { familyRejects += 1 }
                 rejection = "family"
+                onCompactAdmitRejected?(key)
                 return .hosted
             }
             nextRegistration += 1
@@ -1747,6 +1831,7 @@ final class ChatLoomDrawnRows {
                 if measures { unsupportedRejects += 1 }
                 rejection = "unsupported"
             }
+            onCompactAdmitRejected?(key)
             return .hosted
         }
     }

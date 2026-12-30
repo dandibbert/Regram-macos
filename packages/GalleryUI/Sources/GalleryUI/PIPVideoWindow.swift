@@ -1,7 +1,7 @@
 import Cocoa
 import TGUIKit
 import SwiftSignalKit
-import TelegramMedia
+import MediaPlayerCore
 import Postbox
 import TelegramCore
 import TelegramContext
@@ -9,11 +9,10 @@ import TelegramUtils
 import ChatModeTypes
 import ChatHistoryModel
 import LocalAnimations
-import TelegramMediaUtils
-import AvatarUI
+import TelegramMediaImages
+import MediaFetchPolicy
+import MediaFileSaving
 import MessageUtils
-import InstantPageUI
-import SecureIdUtils
 import ColorPalette
 import InAppSettings
 import FoundationUtils
@@ -615,6 +614,7 @@ private final class FloatingVideoSession: NSObject, NSWindowDelegate {
         if floatingVideoSession === self { floatingVideoSession = nil }
         control.enhancedSetPresentation(.gallery)
         control.enhancedInput?.deactivate()
+        (item as? MGalleryVideoItem)?.resumeGlobalAudioIfNeeded()
     }
 
     private func releaseWindow() {

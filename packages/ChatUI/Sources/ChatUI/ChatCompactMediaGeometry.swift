@@ -1,6 +1,4 @@
 import Cocoa
-import CoreText
-import LoomUI
 import Postbox
 import TGUIKit
 
@@ -24,7 +22,7 @@ struct ChatHistoryVisualLayout {
     var chrome: ChatLoomDrawnRowChrome? = nil
     var author: ChatCompactChrome.List.Header? = nil
     var paid: Paid? = nil
-    var captionRich: ChatCompactRichBody? = nil
+    var captionLayout: ChatCompactCaption.Layout? = nil
 
     struct Paid {
         let previews: [ChatPaidMediaItem.Preview]
@@ -49,30 +47,58 @@ struct ChatCompactMediaGeometry: Equatable {
 
     static let cornerInset: CGFloat = 1
     static let reactionsInset: CGFloat = 4
+    static let overlayStampHorizontalInset: CGFloat = 12
+
+    static func stampSize(date: CGSize, state: CGSize?, read: CGSize?, sending: Bool, failed: CGSize?, incoming: Bool, rightLead: CGFloat, overlay: Bool) -> (right: ChatCompactRowGeometry.RightFrames, size: CGSize) {
+        var right = ChatCompactRowGeometry.rightFrames(.init(date: date, state: state, read: read, sending: sending, failed: failed), isIncoming: incoming, leading: rightLead)
+        if overlay, let rect = right.sending {
+            right.sending = rect.offsetBy(dx: 1, dy: System.backingScale > 1 ? -0.5 : 0)
+            right.width += 1
+        }
+        return (right, CGSize(width: right.width + (overlay ? 7 : 0), height: ChatCompactRowGeometry.rightHeight))
+    }
+
+    static func minimumBubbleWidth(stampWidth: CGFloat, overlay: Bool) -> CGFloat {
+        guard stampWidth > 0 else { return 0 }
+        let layout = ChatCompactRowGeometry.self
+        if overlay {
+            return stampWidth + overlayStampHorizontalInset + layout.additionInset + Self.cornerInset * 2
+        }
+        return stampWidth + layout.innerInset
+    }
+
+    static func minimumMediaWidth(stampWidth: CGFloat, overlay: Bool) -> CGFloat {
+        guard stampWidth > 0 else { return 0 }
+        let layout = ChatCompactRowGeometry.self
+        if overlay {
+            return stampWidth + overlayStampHorizontalInset
+        }
+        return stampWidth + layout.bubbleInset * 2 - Self.cornerInset * 2
+    }
 
     static func headerLeading(hasBubble: Bool) -> CGFloat {
         hasBubble ? ChatCompactRowGeometry.bubbleInset : 0
     }
     static let position: LayoutPositionFlags = [.top, .bottom, .left, .right]
 
-    init(list: ChatCompactChrome.List, width: CGFloat, size: CGSize, header: ChatCompactChrome.List.Header?, caption: LoomHostTextLayout?, commentsHeight: CGFloat = 0, invert: Bool = false, visibilityBadge: CGSize? = nil, reactions: CGSize? = nil) {
+    init(list: ChatCompactChrome.List, width: CGFloat, size: CGSize, header: ChatCompactChrome.List.Header?, captionSize: CGSize?, commentsHeight: CGFloat = 0, invert: Bool = false, visibilityBadge: CGSize? = nil, reactions: CGSize? = nil) {
         var content = list.contentFrame(size: size, header: header, media: true)
         let inset = ChatHistoryMetrics.defaultContentInnerInset
         if let visibilityBadge {
             visibilityBadgeFrame = CGRect(origin: content.origin, size: visibilityBadge)
             content.origin.y += visibilityBadge.height
         }
-        if invert, let caption {
-            media = content.offsetBy(dx: 0, dy: caption.size.height + inset)
-            self.caption = CGRect(origin: content.origin, size: caption.size)
+        if invert, let captionSize {
+            media = content.offsetBy(dx: 0, dy: captionSize.height + inset)
+            self.caption = CGRect(origin: content.origin, size: captionSize)
         } else {
             media = content
-            self.caption = caption.map {
-                ChatRowGeometry.captionFrame(contentFrame: content, size: $0.size, offset: 0, invertedOffset: 0, contentInset: inset,
+            self.caption = captionSize.map {
+                ChatRowGeometry.captionFrame(contentFrame: content, size: $0, offset: 0, invertedOffset: 0, contentInset: inset,
                                              innerInset: inset, elementsInset: 0, invertMedia: false, isBubbled: false)
             }
         }
-        height = list.height(content: media, extra: (caption.map { $0.size.height + inset } ?? 0) + commentsHeight + (reactions.map { ChatCompactRowGeometry.reactionsInset + $0.height } ?? 0))
+        height = list.height(content: media, extra: (captionSize.map { $0.height + inset } ?? 0) + commentsHeight + (reactions.map { ChatCompactRowGeometry.reactionsInset + $0.height } ?? 0))
         bubble = .zero
         stamp = list.stamp(width: width)
         let shifted = list.right.offsetBy(dx: stamp.minX, dy: stamp.minY)
@@ -91,32 +117,30 @@ struct ChatCompactMediaGeometry: Equatable {
     }
 
     init(width: CGFloat, size: CGSize, incoming: Bool, isLeftAligned: Bool? = nil, hasBubble: Bool, blockWidth: CGFloat, date: CGSize,
-         state: CGSize?, read: CGSize?, sending: Bool = false, failed: CGSize? = nil, caption: LoomHostTextLayout?, reply: ChatCompactReply? = nil, chrome: ChatCompactCardGeometry.Chrome, reactions: CGSize? = nil, reactionsInside: Bool = false, invert: Bool = false, comments: CGSize? = nil, visibilityBadge: CGSize? = nil) {
+         state: CGSize?, read: CGSize?, sending: Bool = false, failed: CGSize? = nil, caption: ChatCompactCaption.Layout?, reply: ChatCompactReply? = nil, chrome: ChatCompactCardGeometry.Chrome, reactions: CGSize? = nil, reactionsInside: Bool = false, invert: Bool = false, comments: CGSize? = nil, visibilityBadge: CGSize? = nil, overlayOnLeft: Bool = false) {
         let alignedLeft = isLeftAligned ?? incoming
         let layout = ChatCompactRowGeometry.self
         let inner = ChatHistoryMetrics.defaultContentInnerInset
         let invert = invert && caption != nil
         let overlay = caption == nil || invert
         let reactionsInside = reactionsInside && reactions != nil
+        let (right, stampSize) = Self.stampSize(date: date, state: state, read: read, sending: sending, failed: failed, incoming: incoming, rightLead: chrome.rightLead, overlay: overlay)
+        let minBubbleWidth = hasBubble && right.width > 0 ? Self.minimumBubbleWidth(stampWidth: stampSize.width, overlay: overlay) : 0
+        let bubbleWidth = max(size.width + layout.additionInset + (hasBubble ? Self.cornerInset * 2 : 0), comments?.width ?? 0, minBubbleWidth)
+        let contentAreaWidth = hasBubble ? bubbleWidth - layout.additionInset - Self.cornerInset * 2 : size.width
         let top: CGFloat = hasBubble ? layout.topOffset : 2
         if hasBubble {
-            reply?.measureBubble(blockWidth: blockWidth, fillWidth: size.width - layout.bubbleInset * 2, fullBleed: true)
+            reply?.measureBubble(blockWidth: blockWidth, fillWidth: contentAreaWidth - layout.bubbleInset * 2, fullBleed: true)
         }
         let badgeInset = visibilityBadge?.height ?? 0
         let headerHeight = chrome.headerHeight + badgeInset
         let fullBleedOffset: CGFloat = headerHeight > 0 || reply != nil ? 2 : -inner
         let captionAbove = invert ? (caption.map { $0.size.height + inner * 2 } ?? 0) : 0
         let contentTop = top + headerHeight + (hasBubble ? (reply?.contentInset ?? 0) + fullBleedOffset : 0) + captionAbove
-        var right = layout.rightFrames(.init(date: date, state: state, read: read, sending: sending, failed: failed), isIncoming: incoming, leading: chrome.rightLead)
-        if overlay, let rect = right.sending {
-            right.sending = rect.offsetBy(dx: 1, dy: System.backingScale > 1 ? -0.5 : 0)
-            right.width += 1
-        }
-        let stampSize = CGSize(width: right.width + (overlay ? 7 : 0), height: layout.rightHeight)
         let captionHeight: CGFloat
-        if !invert, let caption, let last = caption.lines.last {
-            let lineWidth = last.chatFirstRunIsRTL ? blockWidth : last.chatTrimmedWidth
-            let dateBelow = !reactionsInside && size.width - layout.bubbleInset * 2 < lineWidth + stampSize.width + layout.dateGap
+        if !invert, let caption, caption.host?.lines.isEmpty != true {
+            let lineWidth = caption.lastLine?.width ?? blockWidth
+            let dateBelow = !reactionsInside && contentAreaWidth - layout.bubbleInset * 2 < lineWidth + stampSize.width + layout.dateGap
             captionHeight = caption.size.height + inner + (dateBelow ? layout.rightHeight : 0)
         } else {
             captionHeight = 0
@@ -125,15 +149,15 @@ struct ChatCompactMediaGeometry: Equatable {
         let commentsHeight = comments?.height ?? 0
         let insideReactions = reactionsInside ? reactions : nil
         let insideHeight = insideReactions.map {
-            Self.reactionsInset + $0.height + ($0.width + stampSize.width + layout.dateGap > size.width - layout.bubbleInset * 2 ? layout.rightHeight : 0)
+            Self.reactionsInset + $0.height + ($0.width + stampSize.width + layout.dateGap > contentAreaWidth - layout.bubbleInset * 2 ? layout.rightHeight : 0)
         } ?? 0
         let bodyHeight = max(chrome.minimumHeight, max(layout.rightHeight + 8, size.height + contentTop + bottom + captionHeight + insideHeight)) + commentsHeight
         height = bodyHeight + (reactionsInside ? 0 : reactions.map { Self.reactionsInset + $0.height } ?? 0) + chrome.bottomHeight
         let localBubble = CGRect(x: layout.leftInset + chrome.avatarInset, y: 2,
-                                 width: max(size.width + layout.additionInset + (hasBubble ? Self.cornerInset * 2 : 0), comments?.width ?? 0),
+                                 width: bubbleWidth,
                                  height: bodyHeight - 4)
         bubble = ChatRowGeometry.bubbleFrame(.init(rowWidth: width, layoutFrame: localBubble,
-                                                  leftInset: layout.leftInset, isIncoming: alignedLeft, isCenteredThread: false))
+                                                  leftInset: layout.leftInset, isIncoming: alignedLeft, isCenteredThread: chrome.centeredThread))
         media = ChatRowGeometry.contentFrame(.init(offset: CGPoint(x: layout.leftInset, y: contentTop), size: size,
                                                    bubbleFrame: bubble, isBubbled: true, isIncoming: alignedLeft,
                                                    bubbleInset: layout.bubbleInset, additionInset: layout.additionInset))
@@ -153,11 +177,12 @@ struct ChatCompactMediaGeometry: Equatable {
             self.caption = nil
         }
 
-        stamp = ChatRowGeometry.timestampFrame(.init(rowWidth: width, size: stampSize, rightInset: layout.rightInset,
+        let stampFrame = ChatRowGeometry.timestampFrame(.init(rowWidth: width, size: stampSize, rightInset: layout.rightInset,
                                                       topOffset: top, bubbleFrame: bubble, contentFrame: media,
                                                       isBubbled: true, hasBubble: hasBubble, isIncoming: alignedLeft,
                                                       bubbleInset: layout.bubbleInset, additionInset: layout.additionInset, isOverlay: overlay,
                                                       commentsHeight: commentsHeight))
+        stamp = overlay && overlayOnLeft ? stampFrame.offsetBy(dx: media.minX + media.maxX - stampFrame.minX - stampFrame.maxX, dy: 0) : stampFrame
         let leading: CGFloat = overlay ? 4 : 0
         let shifted = right.offsetBy(dx: stamp.minX + leading, dy: stamp.minY)
         self.date = shifted.date ?? .zero
@@ -176,7 +201,7 @@ struct ChatCompactMediaGeometry: Equatable {
         }
     }
 
-    init(_ geometry: ChatCompactCardGeometry, reactions: CGSize? = nil, caption: LoomHostTextLayout? = nil) {
+    init(_ geometry: ChatCompactCardGeometry, reactions: CGSize? = nil, captionSize: CGSize? = nil) {
         height = geometry.height
         bubble = geometry.bubbleFrame
         media = geometry.contentFrame
@@ -188,8 +213,8 @@ struct ChatCompactMediaGeometry: Equatable {
         sending = shifted?.sending
         failed = shifted?.failed
         let inner = ChatHistoryMetrics.defaultContentInnerInset
-        let captionFrame = caption.map {
-            ChatRowGeometry.captionFrame(contentFrame: geometry.contentFrame, size: $0.size, offset: 0, invertedOffset: 0, contentInset: inner,
+        let captionFrame = captionSize.map {
+            ChatRowGeometry.captionFrame(contentFrame: geometry.contentFrame, size: $0, offset: 0, invertedOffset: 0, contentInset: inner,
                                          innerInset: inner, elementsInset: 0, invertMedia: false, isBubbled: true)
         }
         self.caption = captionFrame
@@ -202,7 +227,7 @@ struct ChatCompactMediaGeometry: Equatable {
 
     init(audioWidth width: CGFloat, contentSize: CGSize, incoming: Bool, isLeftAligned: Bool? = nil, round: Bool, canTranscribe: Bool, dateBelow: Bool,
          date: CGSize, state: CGSize?, read: CGSize?, reply: ChatCompactReply? = nil, chrome: ChatCompactCardGeometry.Chrome,
-         caption: LoomHostTextLayout? = nil, bubbleWidth: CGFloat? = nil, comments: CGSize? = nil, sending: Bool = false, failed: CGSize? = nil, reactions: CGSize? = nil) {
+         captionSize: CGSize? = nil, bubbleWidth: CGFloat? = nil, comments: CGSize? = nil, sending: Bool = false, failed: CGSize? = nil, reactions: CGSize? = nil) {
         let alignedLeft = isLeftAligned ?? incoming
         let layout = ChatCompactRowGeometry.self
         let top: CGFloat = round ? 2 : layout.topOffset
@@ -214,11 +239,13 @@ struct ChatCompactMediaGeometry: Equatable {
         let inner = ChatHistoryMetrics.defaultContentInnerInset
         let commentsHeight = comments?.height ?? 0
         let reactionsBlock = reactions.map { (round ? Self.reactionsInset : ChatCompactRowGeometry.reactionsInset) + $0.height } ?? 0
-        var height = max(chrome.minimumHeight, contentSize.height + top * 2 + header + (dateBelow ? layout.rightHeight : 0) + (caption.map { $0.size.height + inner } ?? 0) + commentsHeight + (round ? 0 : reactionsBlock))
+        var height = max(chrome.minimumHeight, contentSize.height + top * 2 + header + (dateBelow ? layout.rightHeight : 0) + (captionSize.map { $0.height + inner } ?? 0) + commentsHeight + (round ? 0 : reactionsBlock))
+        let (right, stampSize) = Self.stampSize(date: date, state: state, read: read, sending: sending, failed: failed, incoming: incoming, rightLead: chrome.rightLead, overlay: round)
+        let minBubbleWidth = !round && right.width > 0 ? stampSize.width + layout.innerInset : 0
         let widthWithReply = round ? contentSize.width : max(contentSize.width, reply?.model.size.width ?? 0)
-        let localBubble = CGRect(x: layout.leftInset + chrome.avatarInset, y: 2, width: max(bubbleWidth ?? 0, max(widthWithReply, chrome.nameWidth) + (round ? layout.additionInset : layout.innerInset), comments?.width ?? 0), height: height - 4)
+        let localBubble = CGRect(x: layout.leftInset + chrome.avatarInset, y: 2, width: max(bubbleWidth ?? 0, max(widthWithReply, chrome.nameWidth) + (round ? layout.additionInset : layout.innerInset), comments?.width ?? 0, minBubbleWidth), height: height - 4)
         var bubble = ChatRowGeometry.bubbleFrame(.init(rowWidth: width, layoutFrame: localBubble,
-                                                  leftInset: layout.leftInset, isIncoming: alignedLeft, isCenteredThread: false))
+                                                  leftInset: layout.leftInset, isIncoming: alignedLeft, isCenteredThread: chrome.centeredThread))
         media = ChatRowGeometry.contentFrame(.init(offset: CGPoint(x: layout.leftInset, y: top + header), size: contentSize,
                                                   bubbleFrame: bubble, isBubbled: true, isIncoming: alignedLeft,
                                                   bubbleInset: layout.bubbleInset, additionInset: layout.additionInset))
@@ -239,12 +266,6 @@ struct ChatCompactMediaGeometry: Equatable {
         }
         self.height = height + (round ? reactionsBlock : 0)
         self.bubble = bubble
-        var right = layout.rightFrames(.init(date: date, state: state, read: read, sending: sending, failed: failed), isIncoming: incoming, leading: chrome.rightLead)
-        if round, let rect = right.sending {
-            right.sending = rect.offsetBy(dx: 1, dy: System.backingScale > 1 ? -0.5 : 0)
-            right.width += 1
-        }
-        let stampSize = CGSize(width: right.width + (round ? 7 : 0), height: layout.rightHeight)
         stamp = ChatRowGeometry.timestampFrame(.init(rowWidth: width, size: stampSize, rightInset: layout.rightInset,
                                                       topOffset: top, bubbleFrame: bubble, contentFrame: media,
                                                       isBubbled: true, hasBubble: !round, isIncoming: alignedLeft,
@@ -258,8 +279,8 @@ struct ChatCompactMediaGeometry: Equatable {
         self.sending = shifted.sending
         self.failed = shifted.failed
         let content = media
-        self.caption = caption.map {
-            ChatRowGeometry.captionFrame(contentFrame: content, size: $0.size, offset: 0, invertedOffset: 0, contentInset: inner,
+        self.caption = captionSize.map {
+            ChatRowGeometry.captionFrame(contentFrame: content, size: $0, offset: 0, invertedOffset: 0, contentInset: inner,
                                          innerInset: inner, elementsInset: 0, invertMedia: false, isBubbled: true)
         }
         if let reactions {

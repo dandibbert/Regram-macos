@@ -1,4 +1,5 @@
 import ImageDecodeXPC
+import FeatureNavigation
 import Cocoa
 import AppAnalytics
 import TGUIKit
@@ -10,7 +11,6 @@ import SwiftSignalKit
 import InAppSettings
 import TelegramTheme
 import TelegramContext
-import Reactions
 import TelegramUtils
 import TelegramMediaUtils
 import ShortPeerRow
@@ -18,12 +18,10 @@ import InputDataUI
 import LoomCore
 import AlertsUI
 import LocalAnimations
-import ProxyUtils
 import ChatModeTypes
 import CurrencyFormat
-import HiddenChats
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 import ChatHistoryModel
 
 enum SettingsRootAction {
@@ -54,6 +52,7 @@ enum SettingsRootAction {
     case premium
     case business
     case gift
+    case giftMarket
     case stars
     case ton
     case faq
@@ -90,6 +89,7 @@ enum SettingsRootAction {
         case .premium: return "premium"
         case .business: return "business"
         case .gift: return "gift"
+        case .giftMarket: return "giftMarket"
         case .stars: return "stars"
         case .ton: return "ton"
         case .faq: return "faq"
@@ -121,16 +121,17 @@ enum SettingsRootAction {
         case "language": return .language
         case "stickers": return .stickers
         case "filters": return .filters
-        case "update": return source.updateText != nil ? .update : nil
+        case "update": return source.update != nil ? .update : nil
         case "passport": return source.passport.map { SettingsRootAction.passport($0) }
         case "premium": return source.showsPremium ? .premium : nil
         case "business": return source.showsPremium ? .business : nil
         case "gift": return source.showsPremium ? .gift : nil
+        case "giftMarket": return source.showsGiftMarket ? .giftMarket : nil
         case "stars": return source.stars != nil ? .stars : nil
         case "ton": return source.ton != nil ? .ton : nil
         case "faq": return .faq
         case "ask": return .ask
-        case "dictator": return source.dictatorStatus != nil ? .dictator : nil
+        case "dictator": return source.dictator != nil ? .dictator : nil
         case "about": return .about
         default:
             if id.hasPrefix("account:"), let accountId = Int64(id.dropFirst("account:".count)), let info = source.account(id: accountId) {
@@ -178,7 +179,7 @@ extension SettingsRootLoom {
     func setStatus(_ control: Control, _ peer: TelegramUser) {
         let context = self.context
         let callback: (TelegramMediaFile, StarGift.UniqueGift?, Int32?, CGRect?) -> Void = { file, starGift, timeout, fromRect in
-            context.reactions.setStatus(file, peer: peer, timestamp: context.timestamp, timeout: timeout, fromRect: fromRect, starGift: starGift)
+            SettingsHooks.shared.setReactionStatus(context, file, peer, context.timestamp, timeout, fromRect, starGift)
         }
         if control.popover == nil, let controller = LoomScreens.controller(
             "premium.status",
@@ -228,16 +229,16 @@ extension SettingsRootLoom {
         AppActions.perform(.settingsShowMultigift, context, modalMorphSource("gift"))
     }
 
+    func giftMarket() {
+        AppActions.perform(.settingsShowGiftMarket, context, modalMorphSource("giftMarket"))
+    }
+
     func addAccount(_ accounts: [AccountWithInfo]) {
         let context = self.context
         let testingEnvironment = NSApp.currentEvent?.modifierFlags.contains(.command) == true
-        let hasPremium = accounts.contains(where: { $0.peer.isPremium })
-        if accounts.count == normalAccountsLimit {
-            if hasPremium {
-                context.sharedContext.beginNewAuth(testingEnvironment: testingEnvironment)
-            } else {
-                AppActions.perform(.settingsShowPremiumLimit, context, .accounts(accounts.count))
-            }
+        let limit = RegramAccountLimitPolicy.effectiveLimit(accountId: context.peerId.toInt64())
+        if accounts.count >= limit {
+            AppActions.perform(.settingsShowPremiumLimit, context, .accounts(accounts.count))
         } else {
             context.sharedContext.beginNewAuth(testingEnvironment: testingEnvironment)
         }
@@ -273,6 +274,8 @@ extension SettingsRootLoom {
         case let .account(info):
             if info.account.id == context.account.id {
                 AppActions.perform(.hiddenChatsLeave, context)
+            } else if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
+                AppActions.perform(.settingsOpenAccount, context, info.account.id)
             } else {
                 context.sharedContext.switchToAccount(id: info.account.id, action: nil)
             }
@@ -352,6 +355,8 @@ extension SettingsRootLoom {
             openPremium(business: true)
         case .gift:
             giftPremium()
+        case .giftMarket:
+            giftMarket()
         case .stars:
             if regramLocalGiftsEnabled(context: context) {
                 if let controller = FeatureNavigationHooks.shared.makeRegramController(context, "localGifts/balance") {
@@ -389,15 +394,38 @@ extension SettingsRootLoom {
         }
     }
 
+    private func multiWindowText(_ key: String, fallback: String) -> String {
+        let translated = regramLocalizedString(key, languageCode: appCurrentLanguage.primaryLanguage.languageCode)
+        return translated == key ? fallback : translated
+    }
+
     func accountMenuItems(_ info: AccountWithInfo) -> [ContextMenuItem] {
         let context = self.context
         if info.account.id == context.account.id {
             return []
         }
+        let isOpenSecondary = AppActions.perform(.settingsIsAccountOpenInSecondaryWindow, context, info.account.id) == true
+        let isOpenMain = AppActions.perform(.settingsIsAccountOpenInMainWindow, context, info.account.id) == true
         var items: [ContextMenuItem] = []
-        items.append(ContextMenuItem(L.account.openInWindow, handler: {
-            AppActions.perform(.settingsOpenAccount, context, info.account.id)
-        }, itemImage: MenuAnimation.menu_open_profile.value))
+        if isOpenSecondary {
+            items.append(ContextMenuItem(multiWindowText("multiWindow.focusWindow", fallback: "Bring Window to Front"), handler: {
+                context.sharedContext.switchToAccount(id: info.account.id, action: nil)
+            }, itemImage: MenuAnimation.menu_open_profile.value))
+            items.append(ContextMenuItem(multiWindowText("multiWindow.closeWindow", fallback: "Close Window"), handler: {
+                AppActions.perform(.settingsCloseAccountWindow, context, info.account.id)
+            }, itemImage: MenuAnimation.menu_clear_history.value))
+        } else if isOpenMain {
+            items.append(ContextMenuItem(multiWindowText("multiWindow.focusWindow", fallback: "Bring Window to Front"), handler: {
+                context.sharedContext.switchToAccount(id: info.account.id, action: nil)
+            }, itemImage: MenuAnimation.menu_open_profile.value))
+        } else {
+            items.append(ContextMenuItem(L.account.openInWindow, handler: {
+                AppActions.perform(.settingsOpenAccount, context, info.account.id)
+            }, itemImage: MenuAnimation.menu_open_with.value))
+            items.append(ContextMenuItem(multiWindowText("multiWindow.switchAccount", fallback: "Switch to Account"), handler: {
+                context.sharedContext.switchToAccount(id: info.account.id, action: nil)
+            }, itemImage: MenuAnimation.menu_open_profile.value))
+        }
         items.append(ContextSeparatorItem())
         items.append(ContextMenuItem(L.accountSettings.deleteAccount, handler: {
             verifyAlert_button(for: context.window, information: L.account.confirmLogoutText, successHandler: { _ in

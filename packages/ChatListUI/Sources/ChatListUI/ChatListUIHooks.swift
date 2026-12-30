@@ -8,8 +8,6 @@ import TelegramContext
 import TelegramUtils
 import ChatModeTypes
 import ChatHistoryModel
-import FolderSharingUI
-import ChatUI
 
 public protocol ChatListForwardAction: NavigationModalAction {
     var messages: [Message] { get }
@@ -23,7 +21,6 @@ public protocol ChatListPeerInfoController: ViewController {
 public protocol ChatListChatController: ViewController {
     func inheritAnalyticsContext(_ context: AnalyticsContext)
     var chatLocation: ChatLocation { get }
-    var chatInteraction: ChatInteraction { get }
 }
 
 protocol ChatListControllerKind: ViewController {
@@ -143,7 +140,11 @@ public extension AppAction where Input == (ChatLocation, ChatMode), Output == Vi
     static var chatListMakeChatAdditionControllerWithMode: Self { .init("chatList.makeChatAdditionControllerWithMode") }
 }
 
-public extension AppAction where Input == JoinCloudFolderMode, Output == ModalViewController? {
+public enum ChatListJoinCloudFolderMode {
+    case joinChats(updates: ChatFolderUpdates, content: ChatFolderLinkContents, filter: ChatListFilter)
+}
+
+public extension AppAction where Input == ChatListJoinCloudFolderMode, Output == ModalViewController? {
     static var chatListMakeSharedFolderClosureController: Self { .init("chatList.makeSharedFolderClosureController") }
 }
 
@@ -257,6 +258,8 @@ public struct ChatListUIHooks {
     public let chatListFilterId: (ChatListFilter) -> Int32
     public var isCinemaChannel: ((Int64, Int64) -> Bool)?
     public var toggleCinemaChannel: ((Int64, Int64) -> Bool)?
+    public var showRecentDownloadedGallery: (any AccountContextProtocol, Message, InteractionContentViewProtocol?) -> Void = { _, _, _ in }
+    public var showQuickLookPreview: (any AccountContextProtocol, Media, ChatHistoryEntryId?, InteractionContentViewProtocol?) -> Void = { _, _, _, _ in }
 
     public init(appPasslock: @escaping () -> Signal<Bool, NoError>?,
                 externalContext: @escaping (PeerId, AccountRecordId) -> (any AccountContextProtocol)?,
